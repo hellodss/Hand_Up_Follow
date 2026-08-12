@@ -301,6 +301,11 @@ command_timeout: 0.5
 
 修改相机分辨率后，ROI 和方位计算不会继续使用错误的 640×480 参数。
 
+TensorRT 固定网络输入尺寸与相机/检测框坐标尺寸相互独立。当前
+`yolov8n.engine` 的输入为 416×320，通过 `inference_width` 和
+`inference_height` 传给 YOLO；相机及 tracker 仍使用 640×480。更换 engine 时，
+必须同步修改推理尺寸参数，不能直接复用相机分辨率。
+
 ### 6.7 移除 Unitree SDK 耦合
 
 系统不依赖：

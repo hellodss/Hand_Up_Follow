@@ -18,6 +18,8 @@ roslaunch go2_follow follow_with_vision.launch
 ```
 
 The end-to-end launch uses `/dev/video0`, 640x480 and `yolov8n.engine` by default.
+The fixed TensorRT network input is configured separately as 416x320 through
+`inference_width` and `inference_height`; these values must match the exported engine.
 Override launch arguments when needed, for example:
 
 ```bash
