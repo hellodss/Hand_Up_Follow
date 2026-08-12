@@ -1,0 +1,63 @@
+# Detection and image geometry.
+target_class: person
+min_conf: 0.7
+min_box_height: 24.0
+min_box_height_fraction: 0.05
+image_width: 640.0
+image_height: 480.0
+camera_horizontal_fov: 1.0471975512
+roi_norm: [0.33, 0.10, 0.67, 0.80]
+
+# Target lock and behavior state machine.
+lock_iou_min: 0.25
+prefer_roi: true
+decision_rate: 25.0
+target_grace_timeout: 0.25
+target_hard_timeout: 0.70
+lost_velocity_decay: 0.85
+lost_max_vx: 0.10
+lost_max_wz: 0.30
+
+# Replaceable range sensor and target TF localization.
+range_source: constant
+constant_range: 1.2
+range_variance: 0.25
+range_rate: 10.0
+range_timeout: 0.5
+base_frame: base_link
+target_frame: follow_target
+target_pose_topic: /follow/target_pose
+target_valid_topic: /follow/target_valid
+desired_distance: 1.2
+distance_tolerance: 0.15
+heading_tolerance: 0.10
+k_distance: 0.8
+k_heading: 1.2
+center_tol: 0.10
+size_tol: 0.08
+target_height_ratio: 1.0
+hold_seconds: 3.0
+cooldown_seconds: 30.0
+
+# Visual approach controller.
+k_vx_fwd: 0.8
+k_vx_back: 0.4
+k_wz: 1.2
+max_vx: 0.4
+max_wz: 0.96
+
+# Output controller and safety watchdogs.
+rate: 25.0
+smooth_alpha: 0.2
+command_timeout: 0.5
+uwb_timeout: 0.5
+max_accel_vx: 0.8
+max_accel_wz: 2.0
+
+# Reserved UWB controller settings.
+dead_band_d: 1.2
+dist_slowdown: 1.0
+dead_band_o: 0.2
+slowdown_angle: 1.0471975512
+max_vx_follow: 0.9
+max_wz_follow: 0.96

@@ -1,0 +1,37 @@
+<launch>
+  <arg name="config" default="$(find go2_follow)/config/follow.yaml"/>
+  <arg name="detections_topic" default="/yolo/detections"/>
+  <arg name="command_topic" default="/follow/command"/>
+  <arg name="range_topic" default="/follow/range"/>
+  <arg name="cmd_vel_topic" default="/cmd_vel"/>
+  <arg name="image_width" default="640"/>
+  <arg name="image_height" default="480"/>
+
+  <node pkg="go2_follow" type="range_sensor_node.py" name="range_sensor_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/range" to="$(arg range_topic)"/>
+  </node>
+
+  <node pkg="go2_follow" type="target_tracker_node.py" name="target_tracker_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="image_width" value="$(arg image_width)"/>
+    <param name="image_height" value="$(arg image_height)"/>
+    <remap from="yolo/detections" to="$(arg detections_topic)"/>
+  </node>
+
+  <node pkg="go2_follow" type="target_localization_node.py" name="target_localization_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/range" to="$(arg range_topic)"/>
+  </node>
+
+  <node pkg="go2_follow" type="follow_decision_node.py" name="follow_decision_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/command" to="$(arg command_topic)"/>
+  </node>
+
+  <node pkg="go2_follow" type="follow_controller_node.py" name="follow_controller_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/command" to="$(arg command_topic)"/>
+    <remap from="cmd_vel" to="$(arg cmd_vel_topic)"/>
+  </node>
+</launch>

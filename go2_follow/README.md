@@ -1,0 +1,44 @@
+# go2_follow
+
+ROS1 Noetic visual-following nodes. The package consumes YOLO detections and ends at
+`geometry_msgs/Twist` on `/cmd_vel`; it contains no Unitree SDK or robot driver.
+
+## Start only decision and control nodes
+
+```bash
+source /home/sfnj/follow_ws/devel/setup.bash
+roslaunch go2_follow follow.launch
+```
+
+## Start USB camera, TensorRT YOLO and following
+
+```bash
+source /home/sfnj/follow_ws/devel/setup.bash
+roslaunch go2_follow follow_with_vision.launch
+```
+
+The end-to-end launch uses `/dev/video0`, 640x480 and `yolov8n.engine` by default.
+Override launch arguments when needed, for example:
+
+```bash
+roslaunch go2_follow follow_with_vision.launch video_device:=/dev/video1 use_debug:=false
+```
+
+Before connecting a physical base, confirm `/cmd_vel` signs and tune the values in
+`config/follow.yaml`. The controller stops on stale commands, target loss and shutdown.
+
+Target loss uses three states: `TARGET_TRACKED`, `TARGET_COASTING`, and `TARGET_NONE`.
+Short detector misses coast with limited, decaying velocity; a loss longer than
+`target_hard_timeout` or a stale command bypasses smoothing and stops immediately.
+The launch `image_width` and `image_height` arguments are shared by the camera, YOLO,
+and decision node so ROI calculations stay consistent at non-default resolutions.
+
+## Target localization and replaceable range source
+
+`target_tracker_node` converts the locked YOLO box into a bearing. `range_sensor_node`
+publishes the replaceable `RangeState` interface. `target_localization_node` combines
+both and publishes `/follow/target_pose`, `/follow/target_valid`, and the dynamic TF
+`base_link -> follow_target`. The decision node uses the metric target pose; the
+controller no longer subscribes to UWB directly. The default constant 1.2 m range is
+for structural tests only. A real UWB, depth camera, or lidar adapter should publish
+`/follow/range` with `available=true` and a current timestamp.
