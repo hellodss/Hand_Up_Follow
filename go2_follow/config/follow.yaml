@@ -6,6 +6,7 @@ min_box_height_fraction: 0.05
 image_width: 640.0
 image_height: 480.0
 camera_horizontal_fov: 1.0471975512
+publish_tracker_image: true
 roi_norm: [0.33, 0.10, 0.67, 0.80]
 
 # Target lock and behavior state machine.

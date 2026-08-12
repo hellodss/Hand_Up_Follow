@@ -4,6 +4,7 @@
   <arg name="command_topic" default="/follow/command"/>
   <arg name="range_topic" default="/follow/range"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
+  <arg name="image_topic" default="/usb_cam/image_raw"/>
   <arg name="image_width" default="640"/>
   <arg name="image_height" default="480"/>
 
@@ -17,6 +18,7 @@
     <param name="image_width" value="$(arg image_width)"/>
     <param name="image_height" value="$(arg image_height)"/>
     <remap from="yolo/detections" to="$(arg detections_topic)"/>
+    <remap from="camera/image_raw" to="$(arg image_topic)"/>
   </node>
 
   <node pkg="go2_follow" type="target_localization_node.py" name="target_localization_node" output="screen">

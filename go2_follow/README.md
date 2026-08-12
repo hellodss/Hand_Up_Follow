@@ -44,3 +44,13 @@ both and publishes `/follow/target_pose`, `/follow/target_valid`, and the dynami
 controller no longer subscribes to UWB directly. The default constant 1.2 m range is
 for structural tests only. A real UWB, depth camera, or lidar adapter should publish
 `/follow/range` with `available=true` and a current timestamp.
+
+## Tracker debug image
+
+When subscribed, `/follow/tracker_image` shows the ROI, image center line, detector
+candidates, locked target center, tracking state, confidence, and estimated bearing.
+View it with an RViz Image display or:
+
+```bash
+rqt_image_view /follow/tracker_image
+```

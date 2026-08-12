@@ -38,6 +38,7 @@
 
   <include file="$(find go2_follow)/launch/follow.launch">
     <arg name="detections_topic" value="/yolo/detections"/>
+    <arg name="image_topic" value="/usb_cam/image_raw"/>
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
     <arg name="image_width" value="$(arg image_width)"/>
     <arg name="image_height" value="$(arg image_height)"/>

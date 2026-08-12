@@ -2,9 +2,11 @@ cmake_minimum_required(VERSION 3.0.2)
 project(go2_follow)
 
 find_package(catkin REQUIRED COMPONENTS
+  cv_bridge
   geometry_msgs
   message_generation
   rospy
+  sensor_msgs
   std_msgs
   tf2_ros
   yolo_msgs
@@ -20,9 +22,11 @@ add_message_files(FILES
 generate_messages(DEPENDENCIES std_msgs)
 
 catkin_package(CATKIN_DEPENDS
+  cv_bridge
   geometry_msgs
   message_runtime
   rospy
+  sensor_msgs
   std_msgs
   tf2_ros
   yolo_msgs
