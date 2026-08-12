@@ -1,0 +1,12 @@
+[project]
+name = "yolo_ros"
+version = "4.6.1"
+description = "ROS 1 Noetic wrapper for YOLO models from Ultralytics"
+requires-python = ">=3.8"
+dependencies = [
+    "numpy>=1.23,<1.24",
+    "opencv-python==4.8.1.78",
+    "typing-extensions==4.13.2",
+    "ultralytics==8.4.6",
+    "lap>=0.5.12",
+]

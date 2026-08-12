@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>yolo_bringup</name>
+  <version>4.6.1</version>
+  <description>ROS 1 launch files for Ultralytics YOLO.</description>
+  <maintainer email="mgons@unileon.es">Miguel Ángel González Santamarta</maintainer>
+  <license>GPL-3.0</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>roslaunch</exec_depend>
+  <depend>yolo_ros</depend>
+</package>

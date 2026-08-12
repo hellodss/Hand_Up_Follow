@@ -1,0 +1,8 @@
+# Python 3.8-compatible versions for Ubuntu 20.04 / ROS Noetic.
+# Install the appropriate CPU or CUDA build of PyTorch first.
+numpy>=1.23,<1.24
+opencv-python==4.8.1.78
+typing-extensions==4.13.2
+polars==0.20.31
+ultralytics==8.4.6
+lap==0.5.12

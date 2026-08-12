@@ -1,0 +1,71 @@
+<launch>
+  <arg name="model_type" default="YOLO" />
+  <arg name="model" default="yolov8m.pt" />
+  <arg name="tracker" default="bytetrack.yaml" />
+  <arg name="device" default="cuda:0" />
+  <arg name="fuse_model" default="false" />
+  <arg name="yolo_encoding" default="bgr8" />
+  <arg name="enable" default="true" />
+  <arg name="threshold" default="0.5" />
+  <arg name="iou" default="0.7" />
+  <arg name="imgsz_height" default="480" />
+  <arg name="imgsz_width" default="640" />
+  <arg name="half" default="false" />
+  <arg name="max_det" default="300" />
+  <arg name="augment" default="false" />
+  <arg name="agnostic_nms" default="false" />
+  <arg name="retina_masks" default="false" />
+
+  <arg name="input_image_topic" default="/camera/rgb/image_raw" />
+  <arg name="input_depth_topic" default="/camera/depth/image_raw" />
+  <arg name="input_depth_info_topic" default="/camera/depth/camera_info" />
+  <arg name="target_frame" default="base_link" />
+  <arg name="depth_image_units_divisor" default="1000" />
+
+  <arg name="namespace" default="yolo" />
+  <arg name="use_tracking" default="true" />
+  <arg name="use_3d" default="false" />
+  <arg name="use_debug" default="true" />
+
+  <group ns="$(arg namespace)">
+    <node pkg="yolo_ros" type="yolo_node" name="yolo_node" output="screen" required="true">
+      <param name="model_type" value="$(arg model_type)" type="str" />
+      <param name="model" value="$(arg model)" type="str" />
+      <param name="device" value="$(arg device)" type="str" />
+      <param name="fuse_model" value="$(arg fuse_model)" />
+      <param name="yolo_encoding" value="$(arg yolo_encoding)" type="str" />
+      <param name="enable" value="$(arg enable)" />
+      <param name="threshold" value="$(arg threshold)" />
+      <param name="iou" value="$(arg iou)" />
+      <param name="imgsz_height" value="$(arg imgsz_height)" />
+      <param name="imgsz_width" value="$(arg imgsz_width)" />
+      <param name="half" value="$(arg half)" />
+      <param name="max_det" value="$(arg max_det)" />
+      <param name="augment" value="$(arg augment)" />
+      <param name="agnostic_nms" value="$(arg agnostic_nms)" />
+      <param name="retina_masks" value="$(arg retina_masks)" />
+      <remap from="image_raw" to="$(arg input_image_topic)" />
+    </node>
+
+    <node if="$(arg use_tracking)" pkg="yolo_ros" type="tracking_node"
+          name="tracking_node" output="screen">
+      <param name="tracker" value="$(arg tracker)" type="str" />
+      <remap from="image_raw" to="$(arg input_image_topic)" />
+    </node>
+
+    <node if="$(arg use_3d)" pkg="yolo_ros" type="detect_3d_node"
+          name="detect_3d_node" output="screen">
+      <param name="target_frame" value="$(arg target_frame)" type="str" />
+      <param name="depth_image_units_divisor" value="$(arg depth_image_units_divisor)" />
+      <remap from="depth_image" to="$(arg input_depth_topic)" />
+      <remap from="depth_info" to="$(arg input_depth_info_topic)" />
+      <remap from="detections" to="$(eval 'tracking' if arg('use_tracking') else 'detections')" />
+    </node>
+
+    <node if="$(arg use_debug)" pkg="yolo_ros" type="debug_node"
+          name="debug_node" output="screen">
+      <remap from="image_raw" to="$(arg input_image_topic)" />
+      <remap from="detections" to="$(eval 'detections_3d' if arg('use_3d') else ('tracking' if arg('use_tracking') else 'detections'))" />
+    </node>
+  </group>
+</launch>

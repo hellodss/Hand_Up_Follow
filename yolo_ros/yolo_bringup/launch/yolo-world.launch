@@ -1,0 +1,19 @@
+<launch>
+  <arg name="model" default="yolov8s-worldv2.pt" />
+  <arg name="tracker" default="bytetrack.yaml" />
+  <arg name="device" default="cuda:0" />
+  <arg name="enable" default="true" />
+  <arg name="threshold" default="0.5" />
+  <arg name="input_image_topic" default="/camera/rgb/image_raw" />
+  <arg name="namespace" default="yolo" />
+  <include file="$(find yolo_bringup)/launch/yolo.launch">
+    <arg name="model_type" value="World" />
+    <arg name="model" value="$(arg model)" />
+    <arg name="tracker" value="$(arg tracker)" />
+    <arg name="device" value="$(arg device)" />
+    <arg name="enable" value="$(arg enable)" />
+    <arg name="threshold" value="$(arg threshold)" />
+    <arg name="input_image_topic" value="$(arg input_image_topic)" />
+    <arg name="namespace" value="$(arg namespace)" />
+  </include>
+</launch>
