@@ -1,0 +1,20 @@
+<launch>
+  <arg name="config" default="$(find go2_follow)/config/visual_range.yaml"/>
+  <arg name="command_topic" default="/follow/command"/>
+  <arg name="cmd_vel_topic" default="/cmd_vel"/>
+
+  <node pkg="go2_follow" type="behavior_manager_node.py" name="behavior_manager_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+  </node>
+
+  <node pkg="go2_follow" type="follow_decision_node.py" name="follow_decision_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/command" to="$(arg command_topic)"/>
+  </node>
+
+  <node pkg="go2_follow" type="follow_controller_node.py" name="follow_controller_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/command" to="$(arg command_topic)"/>
+    <remap from="cmd_vel" to="$(arg cmd_vel_topic)"/>
+  </node>
+</launch>

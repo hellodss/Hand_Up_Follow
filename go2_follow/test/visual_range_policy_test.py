@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+import sys
+import time
+
+import rospy
+from geometry_msgs.msg import Twist
+
+from go2_follow.msg import FollowCommand, SelectedTarget, TrackedTarget
+
+
+class PolicyTest:
+    def __init__(self):
+        self.selected = None
+        self.command = None
+        self.velocity = None
+        self.publisher = rospy.Publisher("follow/visual_target", TrackedTarget, queue_size=1)
+        rospy.Subscriber("follow/selected_target", SelectedTarget, self.on_selected, queue_size=1)
+        rospy.Subscriber("follow/command", FollowCommand, self.on_command, queue_size=1)
+        rospy.Subscriber("cmd_vel", Twist, self.on_velocity, queue_size=1)
+
+    def on_selected(self, message):
+        self.selected = message
+
+    def on_command(self, message):
+        self.command = message
+
+    def on_velocity(self, message):
+        self.velocity = message
+
+    def publish_target(self, x, y, valid=True, state=TrackedTarget.STATE_TRACKED, seconds=0.6):
+        deadline = time.monotonic() + seconds
+        rate = rospy.Rate(30)
+        while time.monotonic() < deadline and not rospy.is_shutdown():
+            target = TrackedTarget()
+            target.header.stamp = rospy.Time.now()
+            target.header.frame_id = "base_link"
+            target.pose.position.x = x
+            target.pose.position.y = y
+            target.pose.orientation.w = 1.0
+            target.state = state if valid else TrackedTarget.STATE_NONE
+            target.source = TrackedTarget.SOURCE_VISUAL_RANGE
+            target.valid = valid
+            target.confidence = 0.9
+            self.publisher.publish(target)
+            rate.sleep()
+
+    def require(self, condition, message):
+        if not condition:
+            raise AssertionError(message)
+
+    def run(self):
+        deadline = time.monotonic() + 5.0
+        while self.publisher.get_num_connections() == 0 and time.monotonic() < deadline:
+            rospy.sleep(0.05)
+        self.require(self.publisher.get_num_connections() > 0, "behavior manager did not subscribe")
+
+        self.publish_target(2.0, 0.0)
+        self.require(self.selected.mode == SelectedTarget.MODE_APPROACH, "far target must APPROACH")
+        self.require(self.command.vx > 0.2, "far target must command forward motion")
+        self.require(self.velocity.linear.x > 0.0, "controller must publish forward velocity")
+
+        self.publish_target(2.0, -0.5)
+        self.require(self.command.wz < -0.1, "right-side target must command negative yaw")
+
+        self.publish_target(1.2, 0.0)
+        self.require(self.selected.mode == SelectedTarget.MODE_HOLD, "target in deadband must HOLD")
+        self.require(abs(self.velocity.linear.x) < 1e-5, "HOLD must stop immediately")
+
+        # Moving away must resume without the old fixed HOLD/cooldown delay.
+        self.publish_target(2.0, 0.0, seconds=0.35)
+        self.require(self.selected.mode == SelectedTarget.MODE_APPROACH, "target movement must resume APPROACH")
+        self.require(self.velocity.linear.x > 0.0, "resume must not wait for cooldown")
+
+        self.publish_target(0.0, 0.0, valid=False, seconds=0.25)
+        self.require(not self.selected.target.valid, "invalid source must invalidate selection")
+        self.require(abs(self.velocity.linear.x) < 1e-5 and abs(self.velocity.angular.z) < 1e-5,
+                     "confirmed target loss must stop immediately")
+
+
+if __name__ == "__main__":
+    rospy.init_node("visual_range_policy_test")
+    try:
+        PolicyTest().run()
+        rospy.loginfo("visual_range policy integration test passed")
+    except Exception as error:
+        rospy.logerr("visual_range policy integration test failed: %s", error)
+        sys.exit(1)

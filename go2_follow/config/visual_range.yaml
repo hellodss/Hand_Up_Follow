@@ -1,0 +1,47 @@
+# Policy: camera selects the person and supplies bearing; the configured range
+# adapter supplies distance. The two measurements form /follow/visual_target.
+behavior_policy: visual_range
+behavior_rate: 25.0
+selected_target_timeout: 0.7
+
+target_class: person
+min_conf: 0.7
+min_box_height: 24.0
+min_box_height_fraction: 0.05
+image_width: 640.0
+image_height: 480.0
+camera_horizontal_fov: 1.0471975512
+publish_tracker_image: true
+roi_norm: [0.33, 0.10, 0.67, 0.80]
+lock_iou_min: 0.25
+prefer_roi: true
+target_grace_timeout: 0.25
+target_hard_timeout: 0.70
+
+# Test adapter. Replace `constant` with a sensor adapter when hardware is ready.
+range_source: constant
+constant_range: 1.2
+range_variance: 0.25
+range_rate: 10.0
+range_timeout: 0.5
+base_frame: base_link
+visual_target_frame: visual_target
+selected_target_frame: selected_target
+
+desired_distance: 1.2
+distance_tolerance: 0.15
+heading_tolerance: 0.10
+k_distance: 0.8
+k_heading: 1.2
+decision_rate: 25.0
+lost_velocity_decay: 0.85
+lost_max_vx: 0.10
+lost_max_wz: 0.30
+
+rate: 25.0
+smooth_alpha: 0.2
+command_timeout: 0.5
+max_vx: 0.4
+max_wz: 0.96
+max_accel_vx: 0.8
+max_accel_wz: 2.0

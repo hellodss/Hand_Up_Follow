@@ -14,7 +14,7 @@ roslaunch go2_follow follow.launch
 
 ```bash
 source /home/sfnj/follow_ws/devel/setup.bash
-roslaunch go2_follow follow_with_vision.launch
+roslaunch go2_follow visual_range_follow.launch
 ```
 
 The end-to-end launch uses `/dev/video0`, 640x480 and `yolov8n.engine` by default.
@@ -27,7 +27,7 @@ roslaunch go2_follow follow_with_vision.launch video_device:=/dev/video1 use_deb
 ```
 
 Before connecting a physical base, confirm `/cmd_vel` signs and tune the values in
-`config/follow.yaml`. The controller stops on stale commands, target loss and shutdown.
+`config/visual_range.yaml`. The controller stops on stale commands, target loss and shutdown.
 
 Target loss uses three states: `TARGET_TRACKED`, `TARGET_COASTING`, and `TARGET_NONE`.
 Short detector misses coast with limited, decaying velocity; a loss longer than
@@ -39,11 +39,16 @@ and decision node so ROI calculations stay consistent at non-default resolutions
 
 `target_tracker_node` converts the locked YOLO box into a bearing. `range_sensor_node`
 publishes the replaceable `RangeState` interface. `target_localization_node` combines
-both and publishes `/follow/target_pose`, `/follow/target_valid`, and the dynamic TF
-`base_link -> follow_target`. The decision node uses the metric target pose; the
-controller no longer subscribes to UWB directly. The default constant 1.2 m range is
+both and publishes atomic `/follow/visual_target` plus TF `base_link -> visual_target`.
+`behavior_manager_node` publishes atomic `/follow/selected_target` plus TF
+`base_link -> selected_target`, so pose, validity, source and mode stay synchronized.
+The default constant 1.2 m range is
 for structural tests only. A real UWB, depth camera, or lidar adapter should publish
 `/follow/range` with `available=true` and a current timestamp.
+
+`follow.launch` is the logic-only entry for rosbag and synthetic inputs;
+`follow_with_vision.launch` remains a compatibility alias. `uwb_primary.yaml` reserves
+the second policy contract but is not enabled until its adapter and tests exist.
 
 ## Tracker debug image
 

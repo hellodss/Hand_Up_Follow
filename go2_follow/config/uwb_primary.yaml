@@ -1,0 +1,19 @@
+# Reserved policy contract. behavior_manager intentionally rejects this policy
+# until the owner_target adapter and FOLLOW/APPROACH transition tests exist.
+behavior_policy: uwb_primary
+behavior_rate: 25.0
+selected_target_timeout: 0.7
+base_frame: base_link
+selected_target_frame: selected_target
+
+desired_distance: 1.2
+distance_tolerance: 0.15
+heading_tolerance: 0.10
+
+# Reference-system tuning retained for the next implementation phase.
+dead_band_d: 1.2
+dist_slowdown: 1.0
+dead_band_o: 0.2
+slowdown_angle: 1.0471975512
+max_vx_follow: 0.9
+max_wz_follow: 0.96

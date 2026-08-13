@@ -3,22 +3,20 @@ import math
 import threading
 import rospy
 import tf2_ros
-from geometry_msgs.msg import PoseStamped, TransformStamped
-from std_msgs.msg import Bool
-from go2_follow.msg import RangeState, TargetObservation
+from geometry_msgs.msg import TransformStamped
+from go2_follow.msg import RangeState, TargetObservation, TrackedTarget
 
 
 class TargetLocalization:
     def __init__(self):
         self.base_frame = rospy.get_param("~base_frame", "base_link")
-        self.target_frame = rospy.get_param("~target_frame", "follow_target")
+        self.target_frame = rospy.get_param("~visual_target_frame", "visual_target")
         self.range_timeout = float(rospy.get_param("~range_timeout", 0.5))
         self.observation = None
         self.range_state = None
         self.range_stamp = rospy.Time(0)
         self.lock = threading.Lock()
-        self.pose_pub = rospy.Publisher("follow/target_pose", PoseStamped, queue_size=1)
-        self.valid_pub = rospy.Publisher("follow/target_valid", Bool, queue_size=1, latch=True)
+        self.target_pub = rospy.Publisher("follow/visual_target", TrackedTarget, queue_size=1)
         self.broadcaster = tf2_ros.TransformBroadcaster()
         rospy.Subscriber("follow/target_observation", TargetObservation, self.on_observation, queue_size=1)
         rospy.Subscriber("follow/range", RangeState, self.on_range, queue_size=1)
@@ -33,20 +31,25 @@ class TargetLocalization:
         with self.lock:
             state = self.range_state
             range_valid = state is not None and state.available and (now - self.range_stamp).to_sec() <= self.range_timeout
-        valid = observation.state != TargetObservation.TARGET_NONE and range_valid
-        self.valid_pub.publish(Bool(valid))
+        target = TrackedTarget()
+        target.header.stamp = now
+        target.header.frame_id = self.base_frame
+        target.state = observation.state
+        target.source = TrackedTarget.SOURCE_VISUAL_RANGE
+        target.valid = observation.state != TargetObservation.TARGET_NONE and range_valid
+        target.confidence = observation.confidence
+        target.position_variance = float(state.variance) if range_valid else float("inf")
+        valid = target.valid
         if not valid:
+            self.target_pub.publish(target)
             return
         distance, bearing = float(state.range), float(observation.bearing)
         x, y = distance * math.cos(bearing), distance * math.sin(bearing)
-        pose = PoseStamped()
-        pose.header.stamp = now
-        pose.header.frame_id = self.base_frame
-        pose.pose.position.x, pose.pose.position.y = x, y
-        pose.pose.orientation.w = 1.0
-        self.pose_pub.publish(pose)
+        target.pose.position.x, target.pose.position.y = x, y
+        target.pose.orientation.w = 1.0
+        self.target_pub.publish(target)
         transform = TransformStamped()
-        transform.header = pose.header
+        transform.header = target.header
         transform.child_frame_id = self.target_frame
         transform.transform.translation.x, transform.transform.translation.y = x, y
         transform.transform.rotation.w = 1.0

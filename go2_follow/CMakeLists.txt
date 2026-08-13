@@ -15,11 +15,13 @@ find_package(catkin REQUIRED COMPONENTS
 add_message_files(FILES
   FollowCommand.msg
   RangeState.msg
+  SelectedTarget.msg
   TargetObservation.msg
+  TrackedTarget.msg
   UwbState.msg
 )
 
-generate_messages(DEPENDENCIES std_msgs)
+generate_messages(DEPENDENCIES geometry_msgs std_msgs)
 
 catkin_package(CATKIN_DEPENDS
   cv_bridge
@@ -35,6 +37,7 @@ catkin_package(CATKIN_DEPENDS
 catkin_install_python(PROGRAMS
   scripts/follow_controller_node.py
   scripts/follow_decision_node.py
+  scripts/behavior_manager_node.py
   scripts/range_sensor_node.py
   scripts/target_localization_node.py
   scripts/target_tracker_node.py
@@ -45,3 +48,8 @@ catkin_install_python(PROGRAMS
 install(DIRECTORY launch config
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
+
+if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
+  add_rostest(test/visual_range_policy.test)
+endif()
