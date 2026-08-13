@@ -36,12 +36,14 @@ class BehaviorManager:
         rospy.Subscriber("follow/visual_target", TrackedTarget, self.on_visual_target, queue_size=1)
         rospy.Subscriber("follow/owner_target", TrackedTarget, self.on_owner_target, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
+        rospy.on_shutdown(self.shutdown)
         rospy.loginfo("Behavior manager started with policy '%s'", self.policy)
 
     def on_visual_target(self, target):
         now = rospy.Time.now()
         with self.lock:
-            was_valid = self.visual_target is not None and self.visual_target.valid
+            was_valid = (self.visual_target is not None and self.visual_target.valid
+                         and (now - self.visual_received_at).to_sec() <= self.target_timeout)
             self.visual_target = target
             self.visual_received_at = now
             if target.valid:
@@ -63,7 +65,7 @@ class BehaviorManager:
         visual_valid = self.is_fresh_valid(self.visual_target, self.visual_received_at, now)
         owner_valid = self.is_fresh_valid(self.owner_target, self.owner_received_at, now)
         if self.policy == "visual_range":
-            return self.visual_target if visual_valid else None, SelectedTarget.MODE_APPROACH
+            return (self.visual_target, SelectedTarget.MODE_FOLLOW) if visual_valid else (None, SelectedTarget.MODE_IDLE)
 
         if self.using_visual:
             release_age = (now - self.visual_last_valid_at).to_sec()
@@ -77,7 +79,7 @@ class BehaviorManager:
             return self.visual_target, SelectedTarget.MODE_APPROACH
         if owner_valid:
             return self.owner_target, SelectedTarget.MODE_FOLLOW
-        return None, SelectedTarget.MODE_FOLLOW
+        return None, SelectedTarget.MODE_IDLE
 
     def on_timer(self, _event):
         now = rospy.Time.now()
@@ -91,8 +93,7 @@ class BehaviorManager:
         if target is None:
             selected.target.header = selected.header
             selected.target.state = TrackedTarget.STATE_NONE
-            selected.target.source = (TrackedTarget.SOURCE_VISUAL_RANGE
-                                      if self.policy == "visual_range" else TrackedTarget.SOURCE_UNKNOWN)
+            selected.target.source = TrackedTarget.SOURCE_UNKNOWN
             selected.target.valid = False
             self.publisher.publish(selected)
             return
@@ -117,6 +118,9 @@ class BehaviorManager:
         transform.transform.translation.z = target.pose.position.z
         transform.transform.rotation = target.pose.orientation
         self.broadcaster.sendTransform(transform)
+
+    def shutdown(self):
+        self.timer.shutdown()
 
 
 def main():

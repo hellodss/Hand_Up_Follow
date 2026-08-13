@@ -1,7 +1,9 @@
 std_msgs/Header header
 string policy
 uint8 mode
+string mode_name
 uint8 selected_source
+string selected_source_name
 uint8 target_state
 bool visual_valid
 bool owner_valid

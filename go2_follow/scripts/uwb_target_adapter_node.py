@@ -24,6 +24,7 @@ class UwbTargetAdapter:
         self.broadcaster = tf2_ros.TransformBroadcaster()
         rospy.Subscriber("uwb/state", UwbState, self.on_uwb, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
+        rospy.on_shutdown(self.shutdown)
         rospy.loginfo("UWB target adapter started; orientation_sign=%.1f", self.orientation_sign)
 
     def on_uwb(self, state):
@@ -62,6 +63,9 @@ class UwbTargetAdapter:
         transform.transform.translation.y = target.pose.position.y
         transform.transform.rotation.w = 1.0
         self.broadcaster.sendTransform(transform)
+
+    def shutdown(self):
+        self.timer.shutdown()
 
 
 def main():

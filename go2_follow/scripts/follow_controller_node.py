@@ -114,6 +114,7 @@ class FollowControllerNode:
         self.publisher.publish(message)
 
     def stop(self):
+        self.timer.shutdown()
         self.vx, self.wz = 0.0, 0.0
         for _ in range(3):
             self.publish(0.0, 0.0)

@@ -15,6 +15,8 @@ def clamp(value, lower, upper):
 class FollowDecision:
     def __init__(self):
         self.desired_distance = float(rospy.get_param("~desired_distance", 1.2))
+        self.distance_tolerance = float(rospy.get_param("~distance_tolerance", 0.15))
+        self.heading_tolerance = float(rospy.get_param("~heading_tolerance", 0.10))
         self.k_distance = float(rospy.get_param("~k_distance", 0.8))
         self.k_heading = float(rospy.get_param("~k_heading", 1.2))
         self.max_vx = float(rospy.get_param("~max_vx", 0.4))
@@ -64,14 +66,16 @@ class FollowDecision:
         command.mode = selected.mode
         command.target_state = target.state
         command.has_target = target.valid
-        if not target.valid or selected.mode == SelectedTarget.MODE_HOLD:
+        if not target.valid or selected.mode not in (
+                SelectedTarget.MODE_FOLLOW, SelectedTarget.MODE_APPROACH):
             self.publisher.publish(command)
             return
 
         x, y = target.pose.position.x, target.pose.position.y
         distance = math.hypot(x, y)
         heading = math.atan2(y, x)
-        if selected.mode == SelectedTarget.MODE_FOLLOW:
+        control_profile = (selected.mode, target.source)
+        if control_profile == (SelectedTarget.MODE_FOLLOW, TrackedTarget.SOURCE_UWB):
             distance_error = distance - self.follow_distance
             if distance_error > 0.0:
                 scale = min(distance_error / self.follow_distance_slowdown, 1.0)
@@ -80,10 +84,16 @@ class FollowDecision:
                 scale = min((abs(heading) - self.follow_heading_tolerance) /
                             self.follow_heading_slowdown, 1.0)
                 command.wz = math.copysign(self.max_wz_follow * scale, heading)
+        elif control_profile in (
+                (SelectedTarget.MODE_FOLLOW, TrackedTarget.SOURCE_VISUAL_RANGE),
+                (SelectedTarget.MODE_APPROACH, TrackedTarget.SOURCE_VISUAL_RANGE)):
+            distance_error = distance - self.desired_distance
+            if abs(distance_error) > self.distance_tolerance:
+                command.vx = clamp(self.k_distance * distance_error, -self.max_vx, self.max_vx)
+            if abs(heading) > self.heading_tolerance:
+                command.wz = clamp(self.k_heading * heading, -self.max_wz, self.max_wz)
         else:
-            command.vx = clamp(self.k_distance * (distance - self.desired_distance),
-                               -self.max_vx, self.max_vx)
-            command.wz = clamp(self.k_heading * heading, -self.max_wz, self.max_wz)
+            command.has_target = False
         if target.state == TrackedTarget.STATE_COASTING:
             coast_time = max(0.0, now - (coast_start or now))
             factor = math.pow(clamp(self.lost_decay, 0.0, 1.0), coast_time * self.rate_hz)
@@ -92,6 +102,7 @@ class FollowDecision:
         self.publisher.publish(command)
 
     def stop(self):
+        self.timer.shutdown()
         self.publisher.publish(FollowCommand())
 
 

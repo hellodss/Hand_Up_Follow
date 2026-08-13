@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-import sys
 import time
+import unittest
 
 import rospy
+import rostest
 from geometry_msgs.msg import Twist
 from std_srvs.srv import SetBool
 
@@ -93,15 +94,18 @@ class UwbPrimaryPolicyTest:
 
         self.publish_inputs(0.7, uwb=(0.0, 0.0, False), visual=(0.0, 0.0, False))
         self.require(not self.selected.target.valid, "loss of both sources must invalidate selection")
+        self.require(self.selected.mode == SelectedTarget.MODE_IDLE,
+                     "loss of both sources must enter IDLE")
         self.require(abs(self.velocity.linear.x) < 1e-5 and abs(self.velocity.angular.z) < 1e-5,
                      "loss of both sources must stop")
 
 
-if __name__ == "__main__":
-    rospy.init_node("uwb_primary_policy_test")
-    try:
+class UwbPrimaryPolicyTestCase(unittest.TestCase):
+    def test_uwb_primary_policy(self):
         UwbPrimaryPolicyTest().run()
         rospy.loginfo("uwb_primary policy integration test passed")
-    except Exception as error:
-        rospy.logerr("uwb_primary policy integration test failed: %s", error)
-        sys.exit(1)
+
+
+if __name__ == "__main__":
+    rospy.init_node("uwb_primary_policy_test")
+    rostest.rosrun("go2_follow", "uwb_primary_policy", UwbPrimaryPolicyTestCase)

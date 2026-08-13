@@ -1,7 +1,9 @@
-# Decision state and desired visual-following velocity.
-uint8 MODE_FOLLOW=0
-uint8 MODE_APPROACH=1
-uint8 MODE_HOLD=2
+# Decision state and desired velocity. Only FOLLOW and APPROACH may move.
+uint8 MODE_IDLE=0
+uint8 MODE_FOLLOW=1
+uint8 MODE_APPROACH=2
+uint8 MODE_HOLD=3
+uint8 MODE_ACTION=4
 
 uint8 TARGET_NONE=0
 uint8 TARGET_TRACKED=1

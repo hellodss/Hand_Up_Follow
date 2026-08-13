@@ -51,6 +51,16 @@ rostopic echo /follow/status
 The status includes policy, mode, selected source, input ages, target distance and
 bearing, requested/output velocities, armed state, emergency-stop state and stop reason.
 
+Behavior modes have distinct semantics: `IDLE` means no active target, `FOLLOW` is
+continuous tracking, `APPROACH` is a temporary task-target approach, `HOLD` is a
+task-arrival stop, and `ACTION` is reserved for a stopped interaction executor. Target
+source and safety state are independent. Thus `visual_range` uses FOLLOW for its visual
+target, while `uwb_primary` uses FOLLOW for UWB and APPROACH for its visual task target.
+
+Version 0.2 changes the numeric mode constants and message MD5. Stop all older nodes and
+rebuild the full workspace before launch; external publishers, subscribers and recorded
+bags using the older messages are not wire-compatible.
+
 Target loss uses three states: `TARGET_TRACKED`, `TARGET_COASTING`, and `TARGET_NONE`.
 Short detector misses coast with limited, decaying velocity; a loss longer than
 `target_hard_timeout` or a stale command bypasses smoothing and stops immediately.

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-import sys
 import time
+import unittest
 
 import rospy
+import rostest
 from geometry_msgs.msg import Twist
 from std_srvs.srv import SetBool
 
@@ -60,9 +61,16 @@ class PolicyTest:
             rospy.sleep(0.05)
         self.require(self.publisher.get_num_connections() > 0, "behavior manager did not subscribe")
 
+        deadline = time.monotonic() + 2.0
+        while self.selected is None and time.monotonic() < deadline:
+            rospy.sleep(0.05)
+        self.require(self.selected is not None and self.selected.mode == SelectedTarget.MODE_IDLE,
+                     "visual policy without a target must be IDLE")
+
         # Motion is calculated while disarmed, but the physical output stays zero.
         self.publish_target(2.0, 0.0)
-        self.require(self.selected.mode == SelectedTarget.MODE_APPROACH, "far target must APPROACH")
+        self.require(self.selected.mode == SelectedTarget.MODE_FOLLOW,
+                     "visual primary target must use FOLLOW, not APPROACH")
         self.require(self.command.vx > 0.2, "far target must command forward motion")
         self.require(abs(self.velocity.linear.x) < 1e-5, "controller must default to disarmed")
         self.require(self.status is not None and self.status.stop_reason == "disarmed",
@@ -78,13 +86,18 @@ class PolicyTest:
         self.publish_target(2.0, -0.5)
         self.require(self.command.wz < -0.1, "right-side target must command negative yaw")
 
-        self.publish_target(1.2, 0.0)
-        self.require(self.selected.mode == SelectedTarget.MODE_HOLD, "target in deadband must HOLD")
-        self.require(abs(self.velocity.linear.x) < 1e-5, "HOLD must stop immediately")
+        self.publish_target(1.2, 0.0, seconds=1.2)
+        self.require(self.selected.mode == SelectedTarget.MODE_FOLLOW,
+                     "visual primary tracking remains FOLLOW inside the deadband")
+        self.require(abs(self.command.vx) < 1e-5 and abs(self.command.wz) < 1e-5,
+                     "FOLLOW deadband must request zero motion")
+        self.require(abs(self.velocity.linear.x) < 0.03,
+                     "controller must smoothly settle in the FOLLOW deadband")
 
-        # Moving away must resume without the old fixed HOLD/cooldown delay.
+        # Moving away resumes within the same continuous FOLLOW behavior.
         self.publish_target(2.0, 0.0, seconds=0.35)
-        self.require(self.selected.mode == SelectedTarget.MODE_APPROACH, "target movement must resume APPROACH")
+        self.require(self.selected.mode == SelectedTarget.MODE_FOLLOW,
+                     "target movement must remain FOLLOW")
         self.require(self.velocity.linear.x > 0.0, "resume must not wait for cooldown")
 
         self.require(estop(True).success, "emergency stop service failed")
@@ -98,15 +111,19 @@ class PolicyTest:
 
         self.publish_target(0.0, 0.0, valid=False, seconds=0.25)
         self.require(not self.selected.target.valid, "invalid source must invalidate selection")
+        self.require(self.selected.mode == SelectedTarget.MODE_IDLE, "target loss must enter IDLE")
+        self.require(self.status.mode_name == "IDLE" and self.status.selected_source_name == "NONE",
+                     "status must expose readable mode and source names")
         self.require(abs(self.velocity.linear.x) < 1e-5 and abs(self.velocity.angular.z) < 1e-5,
                      "confirmed target loss must stop immediately")
 
 
-if __name__ == "__main__":
-    rospy.init_node("visual_range_policy_test")
-    try:
+class VisualRangePolicyTestCase(unittest.TestCase):
+    def test_visual_range_policy(self):
         PolicyTest().run()
         rospy.loginfo("visual_range policy integration test passed")
-    except Exception as error:
-        rospy.logerr("visual_range policy integration test failed: %s", error)
-        sys.exit(1)
+
+
+if __name__ == "__main__":
+    rospy.init_node("visual_range_policy_test")
+    rostest.rosrun("go2_follow", "visual_range_policy", VisualRangePolicyTestCase)

@@ -1,6 +1,8 @@
-uint8 MODE_FOLLOW=0
-uint8 MODE_APPROACH=1
-uint8 MODE_HOLD=2
+uint8 MODE_IDLE=0
+uint8 MODE_FOLLOW=1
+uint8 MODE_APPROACH=2
+uint8 MODE_HOLD=3
+uint8 MODE_ACTION=4
 
 std_msgs/Header header
 string policy

@@ -10,6 +10,19 @@ from go2_follow.msg import FollowCommand, FollowStatus, SelectedTarget, TrackedT
 
 
 class FollowStatusNode:
+    MODE_NAMES = {
+        SelectedTarget.MODE_IDLE: "IDLE",
+        SelectedTarget.MODE_FOLLOW: "FOLLOW",
+        SelectedTarget.MODE_APPROACH: "APPROACH",
+        SelectedTarget.MODE_HOLD: "HOLD",
+        SelectedTarget.MODE_ACTION: "ACTION",
+    }
+    SOURCE_NAMES = {
+        TrackedTarget.SOURCE_UNKNOWN: "NONE",
+        TrackedTarget.SOURCE_VISUAL_RANGE: "VISUAL_RANGE",
+        TrackedTarget.SOURCE_UWB: "UWB",
+    }
+
     def __init__(self):
         self.rate_hz = max(float(rospy.get_param("~status_rate", 10.0)), 1.0)
         self.stale_age = float(rospy.get_param("~selected_target_timeout", 0.7))
@@ -33,6 +46,7 @@ class FollowStatusNode:
         rospy.Subscriber("follow/armed", Bool, self.on_armed, queue_size=1)
         rospy.Subscriber("follow/emergency_stop", Bool, self.on_estop, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
+        rospy.on_shutdown(self.shutdown)
 
     def on_visual(self, message):
         with self.lock:
@@ -76,6 +90,10 @@ class FollowStatusNode:
             armed, emergency_stop = self.armed, self.emergency_stop
         status = FollowStatus()
         status.header.stamp = now
+        status.mode = SelectedTarget.MODE_IDLE
+        status.mode_name = "IDLE"
+        status.selected_source = TrackedTarget.SOURCE_UNKNOWN
+        status.selected_source_name = "NONE"
         status.visual_age, status.owner_age, status.selected_age = visual_age, owner_age, selected_age
         status.visual_valid = visual is not None and visual.valid and visual_age <= self.stale_age
         status.owner_valid = owner is not None and owner.valid and owner_age <= self.stale_age
@@ -84,7 +102,9 @@ class FollowStatusNode:
         if selected is not None:
             status.policy = selected.policy
             status.mode = selected.mode
+            status.mode_name = self.MODE_NAMES.get(selected.mode, "UNKNOWN")
             status.selected_source = selected.target.source
+            status.selected_source_name = self.SOURCE_NAMES.get(selected.target.source, "UNKNOWN")
             status.target_state = selected.target.state
             status.selected_valid = selected.target.valid and selected_age <= self.stale_age
             x, y = selected.target.pose.position.x, selected.target.pose.position.y
@@ -98,13 +118,27 @@ class FollowStatusNode:
             status.stop_reason = "disarmed"
         elif selected is None or selected_age > self.stale_age:
             status.stop_reason = "selected_target_stale"
-        elif not status.selected_valid:
-            status.stop_reason = "no_valid_target"
+        elif status.mode == SelectedTarget.MODE_IDLE:
+            status.stop_reason = "idle"
         elif status.mode == SelectedTarget.MODE_HOLD:
             status.stop_reason = "hold"
+        elif status.mode == SelectedTarget.MODE_ACTION:
+            status.stop_reason = "action"
+        elif status.mode not in (SelectedTarget.MODE_FOLLOW, SelectedTarget.MODE_APPROACH):
+            status.stop_reason = "unsupported_mode"
+        elif (status.mode, status.selected_source) not in (
+                (SelectedTarget.MODE_FOLLOW, TrackedTarget.SOURCE_UWB),
+                (SelectedTarget.MODE_FOLLOW, TrackedTarget.SOURCE_VISUAL_RANGE),
+                (SelectedTarget.MODE_APPROACH, TrackedTarget.SOURCE_VISUAL_RANGE)):
+            status.stop_reason = "unsupported_mode_source"
+        elif not status.selected_valid:
+            status.stop_reason = "no_valid_target"
         else:
             status.stop_reason = ""
         self.publisher.publish(status)
+
+    def shutdown(self):
+        self.timer.shutdown()
 
 
 def main():
