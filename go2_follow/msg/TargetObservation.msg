@@ -3,6 +3,7 @@ uint8 TARGET_TRACKED=1
 uint8 TARGET_COASTING=2
 
 std_msgs/Header header
+uint32 track_id
 uint8 state
 float32 bearing
 float32 confidence

@@ -34,6 +34,7 @@ class TargetLocalization:
         target = TrackedTarget()
         target.header.stamp = now
         target.header.frame_id = self.base_frame
+        target.track_id = observation.track_id
         target.state = observation.state
         target.source = TrackedTarget.SOURCE_VISUAL_RANGE
         target.valid = observation.state != TargetObservation.TARGET_NONE and range_valid

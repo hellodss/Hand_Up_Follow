@@ -1,0 +1,6 @@
+uint32 task_id
+bool action_success
+string detail
+---
+bool success
+string message

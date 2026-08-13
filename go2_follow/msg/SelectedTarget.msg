@@ -6,5 +6,7 @@ uint8 MODE_ACTION=4
 
 std_msgs/Header header
 string policy
+uint32 task_id
+uint32 task_revision
 uint8 mode
 TrackedTarget target

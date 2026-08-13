@@ -6,7 +6,13 @@ import rospy
 from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool
 
-from go2_follow.msg import FollowCommand, FollowStatus, SelectedTarget, TrackedTarget
+from go2_follow.msg import (
+    FollowCommand,
+    FollowStatus,
+    SelectedTarget,
+    TaskState,
+    TrackedTarget,
+)
 
 
 class FollowStatusNode:
@@ -26,6 +32,10 @@ class FollowStatusNode:
     def __init__(self):
         self.rate_hz = max(float(rospy.get_param("~status_rate", 10.0)), 1.0)
         self.stale_age = float(rospy.get_param("~selected_target_timeout", 0.7))
+        self.task_stale_age = float(rospy.get_param("~task_state_timeout", 0.7))
+        policy = rospy.get_param("~behavior_policy", "visual_range")
+        self.task_state_required = bool(rospy.get_param(
+            "~task_state_required", policy == "uwb_primary"))
         self.visual = None
         self.visual_time = rospy.Time(0)
         self.owner = None
@@ -33,6 +43,8 @@ class FollowStatusNode:
         self.selected = None
         self.selected_time = rospy.Time(0)
         self.command = None
+        self.task = None
+        self.task_time = rospy.Time(0)
         self.output = Twist()
         self.armed = False
         self.emergency_stop = False
@@ -42,6 +54,7 @@ class FollowStatusNode:
         rospy.Subscriber("follow/owner_target", TrackedTarget, self.on_owner, queue_size=1)
         rospy.Subscriber("follow/selected_target", SelectedTarget, self.on_selected, queue_size=1)
         rospy.Subscriber("follow/command", FollowCommand, self.on_command, queue_size=1)
+        rospy.Subscriber("follow/task_state", TaskState, self.on_task, queue_size=1)
         rospy.Subscriber("cmd_vel", Twist, self.on_output, queue_size=1)
         rospy.Subscriber("follow/armed", Bool, self.on_armed, queue_size=1)
         rospy.Subscriber("follow/emergency_stop", Bool, self.on_estop, queue_size=1)
@@ -64,6 +77,10 @@ class FollowStatusNode:
         with self.lock:
             self.command = message
 
+    def on_task(self, message):
+        with self.lock:
+            self.task, self.task_time = message, rospy.Time.now()
+
     def on_output(self, message):
         with self.lock:
             self.output = message
@@ -83,10 +100,12 @@ class FollowStatusNode:
     def on_timer(self, _event):
         now = rospy.Time.now()
         with self.lock:
-            visual, owner, selected, command, output = self.visual, self.owner, self.selected, self.command, self.output
+            visual, owner, selected = self.visual, self.owner, self.selected
+            command, output, task = self.command, self.output, self.task
             visual_age = self.age(now, self.visual_time)
             owner_age = self.age(now, self.owner_time)
             selected_age = self.age(now, self.selected_time)
+            task_age = self.age(now, self.task_time)
             armed, emergency_stop = self.armed, self.emergency_stop
         status = FollowStatus()
         status.header.stamp = now
@@ -94,11 +113,25 @@ class FollowStatusNode:
         status.mode_name = "IDLE"
         status.selected_source = TrackedTarget.SOURCE_UNKNOWN
         status.selected_source_name = "NONE"
+        status.task_state = TaskState.STATE_IDLE
+        status.task_state_name = "IDLE"
         status.visual_age, status.owner_age, status.selected_age = visual_age, owner_age, selected_age
         status.visual_valid = visual is not None and visual.valid and visual_age <= self.stale_age
         status.owner_valid = owner is not None and owner.valid and owner_age <= self.stale_age
         status.armed, status.emergency_stop = armed, emergency_stop
         status.output_vx, status.output_wz = output.linear.x, output.angular.z
+        status.task_age = task_age
+        if task is not None:
+            status.task_id = task.task_id
+            status.task_revision = task.revision
+            status.task_track_id = task.track_id
+            status.task_state = task.state
+            status.task_state_name = task.state_name
+            status.task_active = task.active
+            status.task_action = task.action
+            status.task_detail = task.detail
+            status.task_duration = task.duration
+            status.task_remaining = task.remaining
         if selected is not None:
             status.policy = selected.policy
             status.mode = selected.mode
@@ -116,6 +149,8 @@ class FollowStatusNode:
             status.stop_reason = "emergency_stop"
         elif not armed:
             status.stop_reason = "disarmed"
+        elif self.task_state_required and task_age > self.task_stale_age:
+            status.stop_reason = "task_state_stale"
         elif selected is None or selected_age > self.stale_age:
             status.stop_reason = "selected_target_stale"
         elif status.mode == SelectedTarget.MODE_IDLE:

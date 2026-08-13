@@ -7,6 +7,7 @@ uint8 SOURCE_VISUAL_RANGE=1
 uint8 SOURCE_UWB=2
 
 std_msgs/Header header
+uint32 track_id
 geometry_msgs/Pose pose
 uint8 state
 uint8 source

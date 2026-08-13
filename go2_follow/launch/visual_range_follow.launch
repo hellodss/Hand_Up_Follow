@@ -13,6 +13,7 @@
   <arg name="config" default="$(find go2_follow)/config/visual_range.yaml"/>
   <arg name="use_owner_target" default="false"/>
   <arg name="use_uwb_placeholder" default="false"/>
+  <arg name="use_task_manager" default="false"/>
 
   <node pkg="usb_cam" type="usb_cam_node" name="usb_cam" output="screen" required="true">
     <param name="video_device" value="$(arg video_device)"/>
@@ -46,5 +47,6 @@
     <arg name="image_height" value="$(arg image_height)"/>
     <arg name="use_owner_target" value="$(arg use_owner_target)"/>
     <arg name="use_uwb_placeholder" value="$(arg use_uwb_placeholder)"/>
+    <arg name="use_task_manager" value="$(arg use_task_manager)"/>
   </include>
 </launch>

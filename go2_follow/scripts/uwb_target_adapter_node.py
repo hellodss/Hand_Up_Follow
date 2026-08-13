@@ -40,6 +40,7 @@ class UwbTargetAdapter:
         target = TrackedTarget()
         target.header.stamp = now
         target.header.frame_id = self.base_frame
+        target.track_id = 1
         target.source = TrackedTarget.SOURCE_UWB
         target.position_variance = self.position_variance
         target.valid = state is not None and state.available and age <= self.timeout

@@ -20,3 +20,14 @@ float32 output_wz
 bool armed
 bool emergency_stop
 string stop_reason
+uint32 task_id
+uint32 task_revision
+uint32 task_track_id
+uint8 task_state
+string task_state_name
+bool task_active
+string task_action
+string task_detail
+float32 task_age
+float32 task_duration
+float32 task_remaining

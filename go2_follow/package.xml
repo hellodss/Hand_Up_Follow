@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="2">
   <name>go2_follow</name>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
   <description>ROS1 visual following decision and velocity control nodes.</description>
   <maintainer email="sfnj@example.com">sfnj</maintainer>
   <license>MIT</license>
@@ -16,6 +16,9 @@
   <build_depend>std_srvs</build_depend>
   <build_depend>tf2_ros</build_depend>
   <build_depend>yolo_msgs</build_depend>
+  <build_export_depend>geometry_msgs</build_export_depend>
+  <build_export_depend>message_runtime</build_export_depend>
+  <build_export_depend>std_msgs</build_export_depend>
   <exec_depend>message_runtime</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>

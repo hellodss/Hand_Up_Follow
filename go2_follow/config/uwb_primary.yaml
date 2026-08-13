@@ -1,5 +1,6 @@
-# UWB continuously follows the owner; stable visual acquisition temporarily takes
-# control for precise approach. Visual loss falls back to UWB without stopping.
+# UWB continuously follows the owner. Vision may take control for a precise
+# approach only while an explicitly started visual task is active. A hard visual
+# loss fails that task; it is never treated as permission to acquire another person.
 behavior_policy: uwb_primary
 behavior_rate: 25.0
 selected_target_timeout: 0.7
@@ -7,8 +8,26 @@ base_frame: base_link
 selected_target_frame: selected_target
 owner_target_frame: owner_target
 visual_target_frame: visual_target
-visual_acquire_time: 0.20
-visual_release_timeout: 0.70
+task_state_required: true
+
+# Explicit visual-task gate and lifecycle. The action name is diagnostic metadata;
+# ACTION keeps the base stopped and does not execute a gesture or sound by itself.
+task_rate: 25.0
+task_state_timeout: 0.70
+task_visual_timeout: 0.70
+task_acquire_time: 0.20
+task_visual_loss_timeout: 0.70
+task_future_stamp_tolerance: 0.10
+task_max_target_jump: 0.75
+task_request_cache_size: 256
+task_hold_confirm_time: 0.50
+task_selected_heartbeat_timeout: 0.12
+task_action_timeout: 15.0
+task_total_timeout: 30.0
+task_max_timeout: 300.0
+task_terminal_state_hold: 2.0
+task_action: hello
+task_allowed_actions: [hello]
 
 uwb_timeout: 0.5
 uwb_adapter_rate: 20.0

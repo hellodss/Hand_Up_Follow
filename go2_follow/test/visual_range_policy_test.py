@@ -41,6 +41,7 @@ class PolicyTest:
             target = TrackedTarget()
             target.header.stamp = rospy.Time.now()
             target.header.frame_id = "base_link"
+            target.track_id = 1
             target.pose.position.x = x
             target.pose.position.y = y
             target.pose.orientation.w = 1.0
@@ -48,6 +49,7 @@ class PolicyTest:
             target.source = TrackedTarget.SOURCE_VISUAL_RANGE
             target.valid = valid
             target.confidence = 0.9
+            target.position_variance = 0.25
             self.publisher.publish(target)
             rate.sleep()
 

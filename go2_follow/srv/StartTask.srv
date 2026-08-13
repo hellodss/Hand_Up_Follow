@@ -1,0 +1,9 @@
+# Non-zero client-generated idempotency key.
+uint32 request_id
+string action
+# <= 0 uses ~task_total_timeout.
+float32 timeout
+---
+bool success
+uint32 task_id
+string message

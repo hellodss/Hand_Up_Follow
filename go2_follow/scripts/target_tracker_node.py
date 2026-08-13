@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import secrets
 import threading
 import time
 import cv2
@@ -35,6 +36,8 @@ class TargetTracker:
         roi = rospy.get_param("~roi_norm", [0.33, 0.1, 0.67, 0.8])
         self.roi = (roi[0] * self.width, roi[1] * self.height, roi[2] * self.width, roi[3] * self.height)
         self.box = None
+        self.track_sequence = secrets.randbelow(4294967295)
+        self.track_id = 0
         self.confidence = 0.0
         self.last_seen = None
         self.state = TargetObservation.TARGET_NONE
@@ -69,6 +72,11 @@ class TargetTracker:
         now = time.monotonic()
         debug_data = None
         with self.lock:
+            if self.last_seen is not None and now - self.last_seen >= self.hard:
+                self.box = None
+                self.last_seen = None
+                self.track_id = 0
+                self.state = TargetObservation.TARGET_NONE
             match = None
             if self.box is None and candidates:
                 inside = [c for c in candidates if self.roi[0] <= c[1] <= self.roi[2] and self.roi[1] <= c[2] <= self.roi[3]]
@@ -78,6 +86,9 @@ class TargetTracker:
                 if iou(self.box, best[3]) >= self.iou_min:
                     match = best
             if match:
+                if self.box is None:
+                    self.track_sequence = (self.track_sequence % 4294967295) + 1
+                    self.track_id = self.track_sequence
                 self.confidence, _, _, self.box = match
                 self.last_seen = now
                 self.state = TargetObservation.TARGET_TRACKED
@@ -85,11 +96,12 @@ class TargetTracker:
                 self.state = TargetObservation.TARGET_COASTING
             if self.publish_tracker_image and self.image_publisher.get_num_connections() > 0:
                 debug_data = (self.latest_image, list(candidates), self.box,
-                              self.state, self.confidence)
+                              self.state, self.confidence, self.track_id)
         if debug_data and debug_data[0] is not None:
             self.publish_debug_image(*debug_data)
 
-    def publish_debug_image(self, image_message, candidates, locked_box, state, confidence):
+    def publish_debug_image(self, image_message, candidates, locked_box, state,
+                            confidence, track_id):
         try:
             image = self.bridge.imgmsg_to_cv2(image_message, desired_encoding="bgr8")
         except CvBridgeError as error:
@@ -127,8 +139,8 @@ class TargetTracker:
             cv2.line(image, (width // 2, center_y), (center_x, center_y), color, 2)
             bearing = -math.atan(math.tan(self.fov / 2.0) *
                                  2.0 * (0.5 * (x1 + x2) - self.width / 2.0) / self.width)
-            label = "{} conf={:.2f} bearing={:+.1f}deg".format(
-                state_names[state], confidence, math.degrees(bearing))
+            label = "{} id={} conf={:.2f} bearing={:+.1f}deg".format(
+                state_names[state], track_id, confidence, math.degrees(bearing))
         else:
             label = state_names[state]
         cv2.putText(image, label, (12, 28), cv2.FONT_HERSHEY_SIMPLEX,
@@ -143,12 +155,15 @@ class TargetTracker:
         with self.lock:
             if self.last_seen is None or now - self.last_seen >= self.hard:
                 self.box = None
+                self.last_seen = None
+                self.track_id = 0
                 self.state = TargetObservation.TARGET_NONE
             elif now - self.last_seen > self.grace:
                 self.state = TargetObservation.TARGET_COASTING
             message = TargetObservation()
             message.header.stamp = rospy.Time.now()
             message.header.frame_id = "camera_link"
+            message.track_id = self.track_id
             message.state = self.state
             if self.box:
                 message.center_x = 0.5 * (self.box[0] + self.box[2])

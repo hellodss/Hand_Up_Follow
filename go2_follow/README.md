@@ -3,7 +3,7 @@
 ROS1 Noetic visual-following nodes. The package consumes YOLO detections and ends at
 `geometry_msgs/Twist` on `/cmd_vel`; it contains no Unitree SDK or robot driver.
 
-## Start only decision and control nodes
+## Start the logic and synthetic-input pipeline
 
 ```bash
 source /home/sfnj/follow_ws/devel/setup.bash
@@ -49,17 +49,21 @@ rostopic echo /follow/status
 ```
 
 The status includes policy, mode, selected source, input ages, target distance and
-bearing, requested/output velocities, armed state, emergency-stop state and stop reason.
+bearing, requested/output velocities, armed state, emergency-stop state, task state
+and stop reason. The canonical task lifecycle is also available on
+`/follow/task_state`.
 
 Behavior modes have distinct semantics: `IDLE` means no active target, `FOLLOW` is
 continuous tracking, `APPROACH` is a temporary task-target approach, `HOLD` is a
 task-arrival stop, and `ACTION` is reserved for a stopped interaction executor. Target
-source and safety state are independent. Thus `visual_range` uses FOLLOW for its visual
-target, while `uwb_primary` uses FOLLOW for UWB and APPROACH for its visual task target.
+source, task state and safety state are independent. Thus `visual_range` uses FOLLOW
+for its visual target, while `uwb_primary` uses FOLLOW for UWB. Under `uwb_primary`,
+vision can become an APPROACH target only after an explicit visual task has started.
 
-Version 0.2 changes the numeric mode constants and message MD5. Stop all older nodes and
+Version 0.2 changed the numeric mode constants and message MD5. Version 0.3 adds
+`TaskState`/`TaskTarget`, three task services, and changes `FollowStatus` again. Stop all older nodes and
 rebuild the full workspace before launch; external publishers, subscribers and recorded
-bags using the older messages are not wire-compatible.
+bags using changed message definitions are not wire-compatible.
 
 Target loss uses three states: `TARGET_TRACKED`, `TARGET_COASTING`, and `TARGET_NONE`.
 Short detector misses coast with limited, decaying velocity; a loss longer than
@@ -83,8 +87,8 @@ for structural tests only. A real UWB, depth camera, or lidar adapter should pub
 
 ## Start UWB-primary following with visual approach
 
-Without UWB hardware, the default launch starts an `available=false` placeholder and
-therefore remains safely stopped until vision selects a target:
+Without UWB hardware, the default launch starts an `available=false` placeholder. With
+no explicit visual task it remains safely stopped even if a person is visible:
 
 ```bash
 roslaunch go2_follow uwb_primary_follow.launch
@@ -98,8 +102,67 @@ roslaunch go2_follow uwb_primary_follow.launch use_uwb_placeholder:=false
 ```
 
 `uwb_target_adapter_node` converts distance and orientation to `/follow/owner_target`.
-The behavior manager selects it in FOLLOW, switches to `/follow/visual_target` after a
-stable visual acquisition, and falls back to the owner target after visual loss.
+With no active task, the behavior manager ignores visual candidates and selects the UWB
+owner in FOLLOW. This prevents an arbitrary detected person from taking control merely
+by remaining in view.
+
+## Explicit visual tasks
+
+The task manager exposes three task-ID-aware services:
+
+```bash
+rosservice call /follow/task/start \
+  "request_id: 1101
+action: 'hello'
+timeout: 30.0"
+rosservice call /follow/task/cancel \
+  "task_id: 1
+reason: 'operator_cancelled'"
+rosservice call /follow/task/complete \
+  "task_id: 1
+action_success: true
+detail: 'hello_done'"
+rostopic echo /follow/task_state
+```
+
+Only one task may be active. Start is accepted only when a fresh
+`TARGET_TRACKED` visual candidate already exists; NONE and COASTING candidates are
+rejected, so consent cannot be left open for a later passer-by. `StartTask` uses
+`request_id` for idempotent retries, allocates a process-randomized monotonic `task_id` and
+binds that candidate to the new task. `CancelTask` and `CompleteTask` only mutate the
+matching task; complete is accepted only in ACTION.
+The old prototype used empty-request `std_srvs/Trigger` calls at
+`/follow/start_visual_task`, `/follow/cancel_task` and `/follow/complete_action`. They
+could only mean “operate on the current task” and could not provide task-ID matching or
+per-request options. External integrations must migrate to the custom services above
+and must not assume Trigger had equivalent semantics.
+
+The normal state flow is:
+
+```text
+IDLE -> ACQUIRING -> APPROACHING -> HOLDING -> ACTION -> COMPLETED -> IDLE
+```
+
+Before ACTION, an unstable acquisition or hard target loss enters FAILED. A total-task
+timeout or ACTION timeout also enters FAILED. A cancel enters CANCELLED, and an emergency
+stop cancels an active task. Terminal states remain visible briefly
+before returning to IDLE. `TaskState` and `TaskTarget` both carry `task_id` and a monotonic
+`revision`; consumers must only combine a target with the matching active state, preventing a delayed target
+from an older task from reopening the visual gate.
+
+During APPROACHING, short COASTING remains bounded by the existing lost-target velocity
+limits. The task binds a nonzero tracker lock-generation `track_id`; a hard visual loss,
+lock-generation change, or abnormal target-position jump ends the task instead of acquiring
+another person under the same `task_id`. This is continuity gating, not biometric identity
+or ReID. After the task closes, normal UWB FOLLOW may resume. Reaching the target
+must remain in HOLD for `task_hold_confirm_time` before entering ACTION.
+
+ACTION is currently a reserved stopped state. It publishes no sound or posture command,
+and both the decision and base controller keep `/cmd_vel` at zero. Until a separate
+action executor is integrated, an operator or test calls `/follow/task/complete`.
+Any future executor must independently obey armed and emergency-stop state.
+The UWB launch treats `task_manager_node` as required; if its heartbeat disappears,
+the behavior manager fails closed instead of continuing from a stale task state.
 
 ## Tracker debug image
 

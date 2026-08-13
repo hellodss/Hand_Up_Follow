@@ -48,11 +48,13 @@ class BehaviorModesSafetyTest:
             selected.policy = "mode_safety_test"
             selected.mode = mode
             selected.target.header = selected.header
+            selected.target.track_id = 1
             selected.target.pose.position.x = 2.0
             selected.target.pose.orientation.w = 1.0
             selected.target.state = TrackedTarget.STATE_TRACKED if valid else TrackedTarget.STATE_NONE
             selected.target.source = source
             selected.target.valid = valid
+            selected.target.position_variance = 0.25
             self.publisher.publish(selected)
             command = FollowCommand()
             command.mode = mode if controller_mode is None else controller_mode

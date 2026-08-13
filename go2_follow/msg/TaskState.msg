@@ -1,0 +1,23 @@
+uint8 STATE_IDLE=0
+uint8 STATE_ACQUIRING=1
+uint8 STATE_APPROACHING=2
+uint8 STATE_HOLDING=3
+uint8 STATE_ACTION=4
+uint8 STATE_COMPLETED=5
+uint8 STATE_FAILED=6
+uint8 STATE_CANCELLED=7
+
+std_msgs/Header header
+uint32 request_id
+uint32 task_id
+uint32 revision
+uint32 track_id
+uint8 state
+string state_name
+bool active
+string action
+bool target_valid
+float32 timeout
+float32 duration
+float32 remaining
+string detail

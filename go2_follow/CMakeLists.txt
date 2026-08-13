@@ -18,9 +18,17 @@ add_message_files(FILES
   FollowStatus.msg
   RangeState.msg
   SelectedTarget.msg
+  TaskState.msg
+  TaskTarget.msg
   TargetObservation.msg
   TrackedTarget.msg
   UwbState.msg
+)
+
+add_service_files(FILES
+  CancelTask.srv
+  CompleteTask.srv
+  StartTask.srv
 )
 
 generate_messages(DEPENDENCIES geometry_msgs std_msgs)
@@ -45,6 +53,7 @@ catkin_install_python(PROGRAMS
   scripts/range_sensor_node.py
   scripts/target_localization_node.py
   scripts/target_tracker_node.py
+  scripts/task_manager_node.py
   scripts/uwb_node.py
   scripts/uwb_target_adapter_node.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

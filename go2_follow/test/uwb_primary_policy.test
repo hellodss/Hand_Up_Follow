@@ -4,6 +4,7 @@
   </node>
   <include file="$(find go2_follow)/launch/follow_core.launch">
     <arg name="config" value="$(find go2_follow)/config/uwb_primary.yaml"/>
+    <arg name="use_task_manager" value="true"/>
   </include>
-  <test test-name="uwb_primary_policy" pkg="go2_follow" type="uwb_primary_policy_test.py" time-limit="25"/>
+  <test test-name="uwb_primary_policy" pkg="go2_follow" type="uwb_primary_policy_test.py" time-limit="45"/>
 </launch>
