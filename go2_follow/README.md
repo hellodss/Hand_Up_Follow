@@ -47,8 +47,27 @@ for structural tests only. A real UWB, depth camera, or lidar adapter should pub
 `/follow/range` with `available=true` and a current timestamp.
 
 `follow.launch` is the logic-only entry for rosbag and synthetic inputs;
-`follow_with_vision.launch` remains a compatibility alias. `uwb_primary.yaml` reserves
-the second policy contract but is not enabled until its adapter and tests exist.
+`follow_with_vision.launch` remains a compatibility alias.
+
+## Start UWB-primary following with visual approach
+
+Without UWB hardware, the default launch starts an `available=false` placeholder and
+therefore remains safely stopped until vision selects a target:
+
+```bash
+roslaunch go2_follow uwb_primary_follow.launch
+```
+
+With a real adapter publishing `go2_follow/UwbState` on `/uwb/state`, disable the
+placeholder to avoid two publishers on the same topic:
+
+```bash
+roslaunch go2_follow uwb_primary_follow.launch use_uwb_placeholder:=false
+```
+
+`uwb_target_adapter_node` converts distance and orientation to `/follow/owner_target`.
+The behavior manager selects it in FOLLOW, switches to `/follow/visual_target` after a
+stable visual acquisition, and falls back to the owner target after visual loss.
 
 ## Tracker debug image
 

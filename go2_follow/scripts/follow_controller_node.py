@@ -47,7 +47,7 @@ class FollowControllerNode:
         safe = (command is not None and command_age <= self.command_timeout
                 and command.has_target
                 and command.target_state != FollowCommand.TARGET_NONE
-                and command.mode == FollowCommand.MODE_APPROACH)
+                and command.mode in (FollowCommand.MODE_FOLLOW, FollowCommand.MODE_APPROACH))
         if not safe:
             # Safety stops bypass filters: stale commands and confirmed target loss
             # must never leave a residual velocity on the robot.

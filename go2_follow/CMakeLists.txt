@@ -42,6 +42,7 @@ catkin_install_python(PROGRAMS
   scripts/target_localization_node.py
   scripts/target_tracker_node.py
   scripts/uwb_node.py
+  scripts/uwb_target_adapter_node.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
@@ -52,4 +53,5 @@ install(DIRECTORY launch config
 if(CATKIN_ENABLE_TESTING)
   find_package(rostest REQUIRED)
   add_rostest(test/visual_range_policy.test)
+  add_rostest(test/uwb_primary_policy.test)
 endif()

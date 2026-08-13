@@ -1,0 +1,32 @@
+<launch>
+  <arg name="video_device" default="/dev/video0"/>
+  <arg name="image_width" default="640"/>
+  <arg name="image_height" default="480"/>
+  <arg name="inference_width" default="416"/>
+  <arg name="inference_height" default="320"/>
+  <arg name="pixel_format" default="yuyv"/>
+  <arg name="model" default="/home/sfnj/follow_ws/src/yolo_ros/models/yolov8n.engine"/>
+  <arg name="device" default="cuda:0"/>
+  <arg name="threshold" default="0.7"/>
+  <arg name="use_debug" default="true"/>
+  <arg name="cmd_vel_topic" default="/cmd_vel"/>
+  <!-- true starts the safe available=false simulator while UWB hardware is absent. -->
+  <arg name="use_uwb_placeholder" default="true"/>
+
+  <include file="$(find go2_follow)/launch/visual_range_follow.launch">
+    <arg name="config" value="$(find go2_follow)/config/uwb_primary.yaml"/>
+    <arg name="video_device" value="$(arg video_device)"/>
+    <arg name="image_width" value="$(arg image_width)"/>
+    <arg name="image_height" value="$(arg image_height)"/>
+    <arg name="inference_width" value="$(arg inference_width)"/>
+    <arg name="inference_height" value="$(arg inference_height)"/>
+    <arg name="pixel_format" value="$(arg pixel_format)"/>
+    <arg name="model" value="$(arg model)"/>
+    <arg name="device" value="$(arg device)"/>
+    <arg name="threshold" value="$(arg threshold)"/>
+    <arg name="use_debug" value="$(arg use_debug)"/>
+    <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
+    <arg name="use_owner_target" value="true"/>
+    <arg name="use_uwb_placeholder" value="$(arg use_uwb_placeholder)"/>
+  </include>
+</launch>

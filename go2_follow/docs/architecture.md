@@ -1,7 +1,7 @@
 # Go2 跟随系统策略化架构
 
-系统使用一条长期主干，通过策略配置选择感知源。第一阶段实现 `visual_range`；
-`uwb_primary` 的配置契约已保留，等 owner-target 适配器和转换测试完成后启用。
+系统使用一条长期主干，通过策略配置选择感知源。当前已实现 `visual_range` 和
+`uwb_primary` 两套策略，共用定位、决策与控制接口。
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,8 @@ flowchart LR
   TRACK -->|TargetObservation| LOC[target_localization]
   RANGE[range adapter] -->|RangeState| LOC
   LOC -->|TrackedTarget: visual_target| BM[behavior_manager]
-  OWNER[future owner-target adapter] -.->|TrackedTarget: owner_target| BM
+  UWB[UwbState] --> ADAPTER[uwb_target_adapter]
+  ADAPTER -->|TrackedTarget: owner_target| BM
   BM -->|SelectedTarget: target + source + mode| DEC[follow_decision]
   DEC -->|FollowCommand| CTRL[follow_controller]
   CTRL -->|Twist| BASE[cmd_vel]
@@ -43,6 +44,15 @@ roslaunch go2_follow visual_range_follow.launch
 
 `follow.launch` 是逻辑链入口；`follow_with_vision.launch` 是旧命令兼容别名。
 
+UWB 主导入口：
+
+```bash
+roslaunch go2_follow uwb_primary_follow.launch
+```
+
+没有硬件时默认启动 `available=false` 占位节点。真实 UWB 发布 `/uwb/state` 时使用
+`use_uwb_placeholder:=false`。
+
 ## 接口和行为
 
 - `TargetObservation`：tracker 输出方位、置信度及 TRACKED/COASTING/NONE。
@@ -61,8 +71,9 @@ roslaunch go2_follow visual_range_follow.launch
 目标进入死区立即 HOLD；再次离开死区立即恢复 APPROACH。旧实现固定 HOLD 3 秒并冷却 30 秒
 的逻辑已移除。短暂漏检仍使用受限并衰减的 COASTING；确认丢失或超时立即停车。
 
-`uwb_primary` 后续把完整 owner pose 适配为 `/follow/owner_target`：FOLLOW 使用 owner target，
-视觉可靠时切到 visual target 做精确 APPROACH，完成后回到 owner target。来源选择和状态转换只由
-`behavior_manager_node` 完成。
+`uwb_primary` 将 UWB 的距离和方向转换为 `/follow/owner_target`：FOLLOW 使用 owner target；
+视觉连续有效 `visual_acquire_time` 后切到 visual target 做精确 APPROACH；视觉丢失后回退到
+owner target。到达视觉目标死区时 HOLD，但目标再次移动会立即恢复 APPROACH，不使用固定冷却。
+来源选择和状态转换只由 `behavior_manager_node` 完成。
 
 功能在短期分支开发，先同步至 Jetson 编译和运行测试，通过后才提交并推送 GitHub，最后合并回 `main`。

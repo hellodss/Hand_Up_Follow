@@ -1,10 +1,19 @@
-# Reserved policy contract. behavior_manager intentionally rejects this policy
-# until the owner_target adapter and FOLLOW/APPROACH transition tests exist.
+# UWB continuously follows the owner; stable visual acquisition temporarily takes
+# control for precise approach. Visual loss falls back to UWB without stopping.
 behavior_policy: uwb_primary
 behavior_rate: 25.0
 selected_target_timeout: 0.7
 base_frame: base_link
 selected_target_frame: selected_target
+owner_target_frame: owner_target
+visual_target_frame: visual_target
+visual_acquire_time: 0.20
+visual_release_timeout: 0.70
+
+uwb_timeout: 0.5
+uwb_adapter_rate: 20.0
+uwb_orientation_sign: 1.0
+uwb_position_variance: 0.25
 
 desired_distance: 1.2
 distance_tolerance: 0.15
@@ -17,3 +26,18 @@ dead_band_o: 0.2
 slowdown_angle: 1.0471975512
 max_vx_follow: 0.9
 max_wz_follow: 0.96
+
+decision_rate: 25.0
+k_distance: 0.8
+k_heading: 1.2
+max_vx: 0.4
+max_wz: 0.96
+lost_velocity_decay: 0.85
+lost_max_vx: 0.10
+lost_max_wz: 0.30
+
+rate: 25.0
+smooth_alpha: 0.2
+command_timeout: 0.5
+max_accel_vx: 0.8
+max_accel_wz: 2.0

@@ -11,6 +11,8 @@
   <arg name="use_debug" default="true"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
   <arg name="config" default="$(find go2_follow)/config/visual_range.yaml"/>
+  <arg name="use_owner_target" default="false"/>
+  <arg name="use_uwb_placeholder" default="false"/>
 
   <node pkg="usb_cam" type="usb_cam_node" name="usb_cam" output="screen" required="true">
     <param name="video_device" value="$(arg video_device)"/>
@@ -42,5 +44,7 @@
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
     <arg name="image_width" value="$(arg image_width)"/>
     <arg name="image_height" value="$(arg image_height)"/>
+    <arg name="use_owner_target" value="$(arg use_owner_target)"/>
+    <arg name="use_uwb_placeholder" value="$(arg use_uwb_placeholder)"/>
   </include>
 </launch>
