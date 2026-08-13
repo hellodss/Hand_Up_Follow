@@ -14,9 +14,11 @@ find_package(catkin REQUIRED COMPONENTS
 )
 
 add_message_files(FILES
+  ActionStatus.msg
   FollowCommand.msg
   FollowStatus.msg
   RangeState.msg
+  SafetyState.msg
   SelectedTarget.msg
   TaskState.msg
   TaskTarget.msg
@@ -46,6 +48,7 @@ catkin_package(CATKIN_DEPENDS
 )
 
 catkin_install_python(PROGRAMS
+  scripts/action_executor_node.py
   scripts/follow_controller_node.py
   scripts/follow_decision_node.py
   scripts/follow_status_node.py
@@ -68,4 +71,7 @@ if(CATKIN_ENABLE_TESTING)
   add_rostest(test/visual_range_policy.test)
   add_rostest(test/uwb_primary_policy.test)
   add_rostest(test/behavior_modes_safety.test)
+  add_rostest(test/action_executor.test)
+  add_rostest(test/controller_safety_race.test)
+  add_rostest(test/action_task_integration.test)
 endif()

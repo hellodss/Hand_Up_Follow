@@ -1,0 +1,57 @@
+<launch>
+  <arg name="journal_path"
+       default="/tmp/$(anon go2_follow_action_task_integration_journal).json"/>
+  <arg name="config" default="$(find go2_follow)/config/uwb_primary.yaml"/>
+
+  <!-- Start the production nodes explicitly so this test exercises their ROS
+       topics and services without depending on a UWB driver or launch wrapper. -->
+  <node pkg="go2_follow" type="task_manager_node.py"
+        name="task_manager_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="task_rate" value="50.0"/>
+    <param name="task_acquire_time" value="0.10"/>
+    <param name="task_hold_confirm_time" value="0.20"/>
+    <param name="task_selected_heartbeat_timeout" value="0.20"/>
+    <param name="task_action_timeout" value="3.0"/>
+    <param name="task_terminal_state_hold" value="2.0"/>
+  </node>
+
+  <node pkg="go2_follow" type="behavior_manager_node.py"
+        name="behavior_manager_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="behavior_rate" value="50.0"/>
+  </node>
+
+  <node pkg="go2_follow" type="follow_decision_node.py"
+        name="follow_decision_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="decision_rate" value="50.0"/>
+  </node>
+
+  <node pkg="go2_follow" type="follow_controller_node.py"
+        name="follow_controller_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="rate" value="50.0"/>
+  </node>
+
+  <node pkg="go2_follow" type="action_executor_node.py"
+        name="action_executor_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="action_backend" value="dry_run"/>
+    <param name="action_enabled_on_start" value="true"/>
+    <param name="action_journal_path" value="$(arg journal_path)"/>
+    <param name="action_executor_rate" value="100.0"/>
+    <param name="action_status_rate" value="50.0"/>
+    <param name="action_task_state_timeout" value="0.60"/>
+    <param name="action_safety_state_timeout" value="0.60"/>
+    <param name="action_cmd_vel_timeout" value="0.60"/>
+    <param name="action_start_guard_time" value="0.05"/>
+    <param name="action_zero_guard_time" value="0.05"/>
+    <param name="action_dry_run_duration" value="0.25"/>
+    <param name="action_timeout" value="2.0"/>
+    <param name="action_completion_retry_period" value="0.05"/>
+  </node>
+
+  <test test-name="action_task_integration" pkg="go2_follow"
+        type="action_task_integration_test.py" time-limit="30"/>
+</launch>

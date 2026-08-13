@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import math
+import secrets
 import threading
 
 import rospy
@@ -6,7 +8,7 @@ from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool
 from std_srvs.srv import SetBool, SetBoolResponse
 
-from go2_follow.msg import FollowCommand
+from go2_follow.msg import FollowCommand, SafetyState
 
 
 def clamp(value, lower, upper):
@@ -24,14 +26,19 @@ class FollowControllerNode:
         self.max_accel_wz = float(rospy.get_param("~max_accel_wz", 2.0))
         self.armed = bool(rospy.get_param("~armed_on_start", False))
         self.emergency_stop = False
+        # Randomized process epoch + monotonic state generation. Heartbeats keep
+        # the same value; restart or any armed/estop change produces a new token.
+        self.safety_revision = secrets.randbelow(4294967295) + 1
         self.command = None
         self.command_time = rospy.Time(0)
         self.vx = 0.0
         self.wz = 0.0
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.publisher = rospy.Publisher("cmd_vel", Twist, queue_size=1)
         self.armed_publisher = rospy.Publisher("follow/armed", Bool, queue_size=1, latch=True)
         self.estop_publisher = rospy.Publisher("follow/emergency_stop", Bool, queue_size=1, latch=True)
+        self.safety_publisher = rospy.Publisher(
+            "follow/safety_state", SafetyState, queue_size=1, latch=True)
         self.command_subscriber = rospy.Subscriber(
             "follow/command", FollowCommand, self.on_command, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / max(self.rate_hz, 1.0)), self.on_timer)
@@ -46,26 +53,45 @@ class FollowControllerNode:
         with self.lock:
             if request.data and self.emergency_stop:
                 return SetBoolResponse(False, "clear emergency stop before arming")
+            changed = self.armed != request.data
             self.armed = request.data
             if not self.armed:
                 self.vx, self.wz = 0.0, 0.0
-        self.publish_safety_state()
-        if not request.data:
-            self.publish(0.0, 0.0)
+            if changed:
+                self.safety_revision = (self.safety_revision % 4294967295) + 1
+            self._publish_safety_state_locked()
+            if not request.data:
+                self.publish(0.0, 0.0)
         return SetBoolResponse(True, "controller armed" if request.data else "controller disarmed")
 
     def set_emergency_stop(self, request):
         with self.lock:
+            previous_armed = self.armed
+            previous_emergency_stop = self.emergency_stop
             self.emergency_stop = request.data
             if request.data:
                 self.armed = False
                 self.vx, self.wz = 0.0, 0.0
-        self.publish_safety_state()
-        if request.data:
-            self.publish(0.0, 0.0)
+            if (self.armed != previous_armed
+                    or self.emergency_stop != previous_emergency_stop):
+                self.safety_revision = (self.safety_revision % 4294967295) + 1
+            self._publish_safety_state_locked()
+            if request.data:
+                self.publish(0.0, 0.0)
         return SetBoolResponse(True, "emergency stop active" if request.data else "emergency stop cleared")
 
     def publish_safety_state(self):
+        with self.lock:
+            self._publish_safety_state_locked()
+
+    def _publish_safety_state_locked(self, stamp=None):
+        stamp = rospy.Time.now() if stamp is None else stamp
+        safety = SafetyState()
+        safety.header.stamp = stamp
+        safety.revision = self.safety_revision
+        safety.armed = self.armed
+        safety.emergency_stop = self.emergency_stop
+        self.safety_publisher.publish(safety)
         self.armed_publisher.publish(Bool(self.armed))
         self.estop_publisher.publish(Bool(self.emergency_stop))
 
@@ -79,33 +105,36 @@ class FollowControllerNode:
         with self.lock:
             command = self.command
             command_age = (now - self.command_time).to_sec()
-            armed = self.armed
-            emergency_stop = self.emergency_stop
-
-        safe = (armed and not emergency_stop
-                and command is not None and command_age <= self.command_timeout
-                and command.has_target
-                and command.target_state != FollowCommand.TARGET_NONE
-                and command.mode in (FollowCommand.MODE_FOLLOW, FollowCommand.MODE_APPROACH))
-        if not safe:
-            # Safety stops bypass filters: stale commands and confirmed target loss
-            # must never leave a residual velocity on the robot.
-            self.vx, self.wz = 0.0, 0.0
-            self.publish(0.0, 0.0)
-            return
-        else:
-            target_vx, target_wz = float(command.vx), float(command.wz)
-
-        target_vx = clamp(target_vx, -self.max_vx, self.max_vx)
-        target_wz = clamp(target_wz, -self.max_wz, self.max_wz)
-        nominal_dt = 1.0 / max(self.rate_hz, 1.0)
-        dt = nominal_dt if event.last_real is None else max(
-            (event.current_real - event.last_real).to_sec(), nominal_dt)
-        filtered_vx = self.alpha * target_vx + (1.0 - self.alpha) * self.vx
-        filtered_wz = self.alpha * target_wz + (1.0 - self.alpha) * self.wz
-        self.vx += clamp(filtered_vx - self.vx, -self.max_accel_vx * dt, self.max_accel_vx * dt)
-        self.wz += clamp(filtered_wz - self.wz, -self.max_accel_wz * dt, self.max_accel_wz * dt)
-        self.publish(self.vx, self.wz)
+            target_vx = float(command.vx) if command is not None else 0.0
+            target_wz = float(command.wz) if command is not None else 0.0
+            command_is_finite = math.isfinite(target_vx) and math.isfinite(target_wz)
+            safe = (self.armed and not self.emergency_stop
+                    and command is not None
+                    and 0.0 <= command_age <= self.command_timeout
+                    and command_is_finite
+                    and command.has_target
+                    and command.target_state != FollowCommand.TARGET_NONE
+                    and command.mode in (
+                        FollowCommand.MODE_FOLLOW, FollowCommand.MODE_APPROACH))
+            if not safe:
+                # Safety stops bypass filters: stale, future-dated and invalid
+                # commands must never leave a residual velocity on the robot.
+                self.vx, self.wz = 0.0, 0.0
+                self.publish(0.0, 0.0)
+            else:
+                target_vx = clamp(target_vx, -self.max_vx, self.max_vx)
+                target_wz = clamp(target_wz, -self.max_wz, self.max_wz)
+                nominal_dt = 1.0 / max(self.rate_hz, 1.0)
+                dt = nominal_dt if event.last_real is None else max(
+                    (event.current_real - event.last_real).to_sec(), nominal_dt)
+                filtered_vx = self.alpha * target_vx + (1.0 - self.alpha) * self.vx
+                filtered_wz = self.alpha * target_wz + (1.0 - self.alpha) * self.wz
+                self.vx += clamp(
+                    filtered_vx - self.vx, -self.max_accel_vx * dt, self.max_accel_vx * dt)
+                self.wz += clamp(
+                    filtered_wz - self.wz, -self.max_accel_wz * dt, self.max_accel_wz * dt)
+                self.publish(self.vx, self.wz)
+            self._publish_safety_state_locked(now)
 
     def publish(self, vx, wz):
         message = Twist()
@@ -115,10 +144,13 @@ class FollowControllerNode:
 
     def stop(self):
         self.timer.shutdown()
-        self.vx, self.wz = 0.0, 0.0
-        for _ in range(3):
+        with self.lock:
+            if self.armed:
+                self.armed = False
+                self.safety_revision = (self.safety_revision % 4294967295) + 1
+            self.vx, self.wz = 0.0, 0.0
             self.publish(0.0, 0.0)
-            rospy.sleep(0.02)
+            self._publish_safety_state_locked()
 
 
 def main():

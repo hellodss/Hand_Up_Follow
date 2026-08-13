@@ -7,6 +7,7 @@ from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool
 
 from go2_follow.msg import (
+    ActionStatus,
     FollowCommand,
     FollowStatus,
     SelectedTarget,
@@ -45,6 +46,8 @@ class FollowStatusNode:
         self.command = None
         self.task = None
         self.task_time = rospy.Time(0)
+        self.action = None
+        self.action_time = rospy.Time(0)
         self.output = Twist()
         self.armed = False
         self.emergency_stop = False
@@ -55,6 +58,7 @@ class FollowStatusNode:
         rospy.Subscriber("follow/selected_target", SelectedTarget, self.on_selected, queue_size=1)
         rospy.Subscriber("follow/command", FollowCommand, self.on_command, queue_size=1)
         rospy.Subscriber("follow/task_state", TaskState, self.on_task, queue_size=1)
+        rospy.Subscriber("follow/action_status", ActionStatus, self.on_action, queue_size=1)
         rospy.Subscriber("cmd_vel", Twist, self.on_output, queue_size=1)
         rospy.Subscriber("follow/armed", Bool, self.on_armed, queue_size=1)
         rospy.Subscriber("follow/emergency_stop", Bool, self.on_estop, queue_size=1)
@@ -81,6 +85,10 @@ class FollowStatusNode:
         with self.lock:
             self.task, self.task_time = message, rospy.Time.now()
 
+    def on_action(self, message):
+        with self.lock:
+            self.action, self.action_time = message, rospy.Time.now()
+
     def on_output(self, message):
         with self.lock:
             self.output = message
@@ -101,11 +109,13 @@ class FollowStatusNode:
         now = rospy.Time.now()
         with self.lock:
             visual, owner, selected = self.visual, self.owner, self.selected
-            command, output, task = self.command, self.output, self.task
+            command, output, task, action = (
+                self.command, self.output, self.task, self.action)
             visual_age = self.age(now, self.visual_time)
             owner_age = self.age(now, self.owner_time)
             selected_age = self.age(now, self.selected_time)
             task_age = self.age(now, self.task_time)
+            action_age = self.age(now, self.action_time)
             armed, emergency_stop = self.armed, self.emergency_stop
         status = FollowStatus()
         status.header.stamp = now
@@ -121,6 +131,7 @@ class FollowStatusNode:
         status.armed, status.emergency_stop = armed, emergency_stop
         status.output_vx, status.output_wz = output.linear.x, output.angular.z
         status.task_age = task_age
+        status.action_age = action_age
         if task is not None:
             status.task_id = task.task_id
             status.task_revision = task.revision
@@ -132,6 +143,17 @@ class FollowStatusNode:
             status.task_detail = task.detail
             status.task_duration = task.duration
             status.task_remaining = task.remaining
+        if action is not None:
+            status.action_state = action.state
+            status.action_state_name = action.state_name
+            status.action_backend = action.backend
+            status.action_dry_run = action.dry_run
+            status.action_enabled = action.enabled
+            status.action_backend_ready = action.backend_ready
+            status.action_safety_fresh = action.safety_state_fresh
+            status.action_base_zero = action.base_zero
+            status.action_dispatch_count = action.dispatch_count
+            status.action_detail = action.detail
         if selected is not None:
             status.policy = selected.policy
             status.mode = selected.mode

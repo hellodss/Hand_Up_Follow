@@ -51,7 +51,8 @@ rostopic echo /follow/status
 The status includes policy, mode, selected source, input ages, target distance and
 bearing, requested/output velocities, armed state, emergency-stop state, task state
 and stop reason. The canonical task lifecycle is also available on
-`/follow/task_state`.
+`/follow/task_state`; the independent action lifecycle is published on
+`/follow/action_status`.
 
 Behavior modes have distinct semantics: `IDLE` means no active target, `FOLLOW` is
 continuous tracking, `APPROACH` is a temporary task-target approach, `HOLD` is a
@@ -60,8 +61,9 @@ source, task state and safety state are independent. Thus `visual_range` uses FO
 for its visual target, while `uwb_primary` uses FOLLOW for UWB. Under `uwb_primary`,
 vision can become an APPROACH target only after an explicit visual task has started.
 
-Version 0.2 changed the numeric mode constants and message MD5. Version 0.3 adds
-`TaskState`/`TaskTarget`, three task services, and changes `FollowStatus` again. Stop all older nodes and
+Version 0.2 changed the numeric mode constants and message MD5. Version 0.3 added
+`TaskState`/`TaskTarget` and the task services. Version 0.4 adds `SafetyState` and
+`ActionStatus`, and adds task/safety revisions to `CompleteTask`. Stop all older nodes and
 rebuild the full workspace before launch; external publishers, subscribers and recorded
 bags using changed message definitions are not wire-compatible.
 
@@ -118,8 +120,11 @@ timeout: 30.0"
 rosservice call /follow/task/cancel \
   "task_id: 1
 reason: 'operator_cancelled'"
+# Replace 1/4/7 below with the current task/action and SafetyState revisions.
 rosservice call /follow/task/complete \
   "task_id: 1
+revision: 4
+safety_revision: 7
 action_success: true
 detail: 'hello_done'"
 rostopic echo /follow/task_state
@@ -130,7 +135,9 @@ Only one task may be active. Start is accepted only when a fresh
 rejected, so consent cannot be left open for a later passer-by. `StartTask` uses
 `request_id` for idempotent retries, allocates a process-randomized monotonic `task_id` and
 binds that candidate to the new task. `CancelTask` and `CompleteTask` only mutate the
-matching task; complete is accepted only in ACTION.
+matching task; complete is accepted only in ACTION when `task_id` and `revision`
+match and the supplied `safety_revision` still names a fresh armed/non-estopped
+`/follow/safety_state`. Callers must read both topics immediately before completion.
 The old prototype used empty-request `std_srvs/Trigger` calls at
 `/follow/start_visual_task`, `/follow/cancel_task` and `/follow/complete_action`. They
 could only mean “operate on the current task” and could not provide task-ID matching or
@@ -157,10 +164,34 @@ another person under the same `task_id`. This is continuity gating, not biometri
 or ReID. After the task closes, normal UWB FOLLOW may resume. Reaching the target
 must remain in HOLD for `task_hold_confirm_time` before entering ACTION.
 
-ACTION is currently a reserved stopped state. It publishes no sound or posture command,
-and both the decision and base controller keep `/cmd_vel` at zero. Until a separate
-action executor is integrated, an operator or test calls `/follow/task/complete`.
-Any future executor must independently obey armed and emergency-stop state.
+ACTION is a stopped interaction state. Both the decision and base controller keep
+`/cmd_vel` at zero. The UWB launch now starts a separate `action_executor_node` using
+the only currently available backend, `dry_run`. It waits for a fresh safety heartbeat,
+armed state, cleared emergency stop, fresh zero velocity and the configured guard time;
+then it claims the exact `(task_id, revision, action)` once and reports completion through
+`/follow/task/complete`. Repeated TaskState heartbeats do not repeat the action. A small
+on-disk journal and its exclusive process lock also prevent a completed/claimed key from being replayed after a process
+restart. A latched ACTION first seen after executor startup stays blocked unless this process
+observed its valid HOLDING-to-ACTION revision edge. The journal path must be writable and
+unique to one robot.
+
+`dry_run` only validates this handshake and waits for `action_dry_run_duration`; it does
+not play audio, call `SportClient.Hello()`, or command a posture. The current Jetson has no
+installed `unitree_sdk2py` or `go2_webrtc_driver` backend, so no physical Unitree action is
+available in this release. Unknown/non-ready backends fail closed instead of being treated
+as success. Inspect or disable the executor with:
+
+```bash
+rostopic echo /follow/action_status
+rosservice call /follow/action/set_enabled "data: false"
+rosservice call /follow/action/set_enabled "data: true"
+```
+
+The UWB test configuration enables execution on startup only because its backend is
+`dry_run`; a future physical backend must start disabled and be explicitly enabled after
+its robot-side safety review. To retain manual completion during integration, launch with
+`use_action_executor:=false` and call `/follow/task/complete` with the current task ID,
+task revision and safety revision.
 The UWB launch treats `task_manager_node` as required; if its heartbeat disappears,
 the behavior manager fails closed instead of continuing from a stale task state.
 

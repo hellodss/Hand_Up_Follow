@@ -31,3 +31,14 @@ string task_detail
 float32 task_age
 float32 task_duration
 float32 task_remaining
+uint8 action_state
+string action_state_name
+string action_backend
+bool action_dry_run
+bool action_enabled
+bool action_backend_ready
+bool action_safety_fresh
+bool action_base_zero
+uint32 action_dispatch_count
+string action_detail
+float32 action_age

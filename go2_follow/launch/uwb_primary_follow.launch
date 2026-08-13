@@ -12,6 +12,9 @@
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
   <!-- true starts the safe available=false simulator while UWB hardware is absent. -->
   <arg name="use_uwb_placeholder" default="true"/>
+  <!-- The available backend is non-physical and only validates the task handshake. -->
+  <arg name="use_action_executor" default="true"/>
+  <arg name="action_backend" default="dry_run"/>
 
   <include file="$(find go2_follow)/launch/visual_range_follow.launch">
     <arg name="config" value="$(find go2_follow)/config/uwb_primary.yaml"/>
@@ -29,5 +32,7 @@
     <arg name="use_owner_target" value="true"/>
     <arg name="use_uwb_placeholder" value="$(arg use_uwb_placeholder)"/>
     <arg name="use_task_manager" value="true"/>
+    <arg name="use_action_executor" value="$(arg use_action_executor)"/>
+    <arg name="action_backend" value="$(arg action_backend)"/>
   </include>
 </launch>

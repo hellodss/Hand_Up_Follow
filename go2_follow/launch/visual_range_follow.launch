@@ -14,6 +14,8 @@
   <arg name="use_owner_target" default="false"/>
   <arg name="use_uwb_placeholder" default="false"/>
   <arg name="use_task_manager" default="false"/>
+  <arg name="use_action_executor" default="false"/>
+  <arg name="action_backend" default="dry_run"/>
 
   <node pkg="usb_cam" type="usb_cam_node" name="usb_cam" output="screen" required="true">
     <param name="video_device" value="$(arg video_device)"/>
@@ -48,5 +50,7 @@
     <arg name="use_owner_target" value="$(arg use_owner_target)"/>
     <arg name="use_uwb_placeholder" value="$(arg use_uwb_placeholder)"/>
     <arg name="use_task_manager" value="$(arg use_task_manager)"/>
+    <arg name="use_action_executor" value="$(arg use_action_executor)"/>
+    <arg name="action_backend" value="$(arg action_backend)"/>
   </include>
 </launch>

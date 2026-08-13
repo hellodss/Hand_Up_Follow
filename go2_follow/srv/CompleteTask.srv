@@ -1,4 +1,6 @@
 uint32 task_id
+uint32 revision
+uint32 safety_revision
 bool action_success
 string detail
 ---

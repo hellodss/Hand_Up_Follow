@@ -3,10 +3,19 @@
   <arg name="command_topic" default="/follow/command"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
   <arg name="use_task_manager" default="false"/>
+  <arg name="use_action_executor" default="false"/>
+  <arg name="action_backend" default="dry_run"/>
 
   <node if="$(arg use_task_manager)" pkg="go2_follow" type="task_manager_node.py"
         name="task_manager_node" output="screen" required="true">
     <rosparam command="load" file="$(arg config)"/>
+  </node>
+
+  <node if="$(arg use_action_executor)" pkg="go2_follow" type="action_executor_node.py"
+        name="action_executor_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="action_backend" value="$(arg action_backend)"/>
+    <remap from="cmd_vel" to="$(arg cmd_vel_topic)"/>
   </node>
 
   <node pkg="go2_follow" type="behavior_manager_node.py" name="behavior_manager_node" output="screen">

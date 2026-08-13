@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="2">
   <name>go2_follow</name>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
   <description>ROS1 visual following decision and velocity control nodes.</description>
   <maintainer email="sfnj@example.com">sfnj</maintainer>
   <license>MIT</license>

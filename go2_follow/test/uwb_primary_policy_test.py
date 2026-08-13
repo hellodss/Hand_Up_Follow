@@ -11,6 +11,7 @@ from go2_follow.msg import (
     FollowCommand,
     FollowStatus,
     SelectedTarget,
+    SafetyState,
     TaskState,
     TrackedTarget,
     UwbState,
@@ -25,6 +26,7 @@ class UwbPrimaryPolicyTest:
         self.velocity = None
         self.task_state = None
         self.status = None
+        self.safety_state = None
         self.task_history = []
         self.uwb_pub = rospy.Publisher("uwb/state", UwbState, queue_size=1)
         self.visual_pub = rospy.Publisher("follow/visual_target", TrackedTarget, queue_size=1)
@@ -33,6 +35,7 @@ class UwbPrimaryPolicyTest:
         rospy.Subscriber("cmd_vel", Twist, self.on_velocity, queue_size=1)
         rospy.Subscriber("follow/task_state", TaskState, self.on_task_state, queue_size=10)
         rospy.Subscriber("follow/status", FollowStatus, self.on_status, queue_size=10)
+        rospy.Subscriber("follow/safety_state", SafetyState, self.on_safety, queue_size=10)
 
     def on_selected(self, message):
         self.selected = message
@@ -49,6 +52,13 @@ class UwbPrimaryPolicyTest:
 
     def on_status(self, message):
         self.status = message
+
+    def on_safety(self, message):
+        self.safety_state = message
+
+    def safety_revision(self):
+        self.require(self.safety_state is not None, "safety state is unavailable")
+        return self.safety_state.revision
 
     def publish_inputs(self, seconds, uwb=None, visual=None):
         """Publish deterministic sources.
@@ -191,7 +201,9 @@ class UwbPrimaryPolicyTest:
                      "visual task target on the right must command negative yaw")
 
         # A stale completion cannot finish the current task.
-        self.require(not complete(first_task_id + 1, True, "stale completion").success,
+        self.require(not complete(
+            first_task_id + 1, self.task_state.revision,
+            self.safety_revision(), True, "stale completion").success,
                      "complete with a wrong task_id must be rejected")
 
         # Arrival must pass through HOLD before ACTION; both modes are hard stops.
@@ -208,6 +220,7 @@ class UwbPrimaryPolicyTest:
                      "HOLD must stop the base")
         self.publish_inputs(0.7, uwb=(2.0, 0.0, True), visual=(1.2, 0.0, True))
         self.wait_for_task_state(first_task_id, TaskState.STATE_ACTION)
+        action_revision = self.task_state.revision
         self.wait_for_selected_mode(first_task_id, SelectedTarget.MODE_ACTION)
         self.require(self.selected.mode == SelectedTarget.MODE_ACTION,
                      "confirmed HOLD must enter ACTION")
@@ -226,9 +239,13 @@ class UwbPrimaryPolicyTest:
         self.require(not cancel(first_task_id + 1, "stale cancellation").success,
                      "cancel with a wrong task_id must be rejected")
 
-        finished = complete(first_task_id, True, "test action completed")
+        finished = complete(
+            first_task_id, action_revision, self.safety_revision(),
+            True, "test action completed")
         self.require(finished.success, "matching completion must be accepted")
-        self.require(complete(first_task_id, True, "test action completed").success,
+        self.require(complete(
+            first_task_id, action_revision, self.safety_revision(),
+            True, "test action completed").success,
                      "matching completion retry must be idempotent")
         self.wait_for_task_state(first_task_id, TaskState.STATE_COMPLETED)
         self.publish_inputs(0.25, uwb=(2.0, 0.0, True), visual=(1.2, 0.0, True))

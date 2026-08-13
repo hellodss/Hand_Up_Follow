@@ -1,0 +1,26 @@
+uint8 STATE_IDLE=0
+uint8 STATE_BLOCKED=1
+uint8 STATE_CLAIMED=2
+uint8 STATE_RUNNING=3
+uint8 STATE_REPORTING=4
+uint8 STATE_SUCCEEDED=5
+uint8 STATE_FAILED=6
+uint8 STATE_CANCELLED=7
+
+std_msgs/Header header
+uint32 task_id
+uint32 task_revision
+string action
+uint8 state
+string state_name
+string backend
+bool dry_run
+bool enabled
+bool backend_ready
+bool safety_state_fresh
+bool armed
+bool emergency_stop
+bool base_zero
+uint32 dispatch_count
+float32 duration
+string detail

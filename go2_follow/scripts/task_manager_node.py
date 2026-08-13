@@ -9,7 +9,7 @@ import time
 import rospy
 from std_msgs.msg import Bool
 
-from go2_follow.msg import SelectedTarget, TaskState, TaskTarget, TrackedTarget
+from go2_follow.msg import SafetyState, SelectedTarget, TaskState, TaskTarget, TrackedTarget
 from go2_follow.srv import (
     CancelTask,
     CancelTaskResponse,
@@ -59,6 +59,8 @@ class TaskManager:
             float(rospy.get_param("~selected_target_timeout", 0.7)), 0.05)
         self.selected_heartbeat_timeout = max(
             float(rospy.get_param("~task_selected_heartbeat_timeout", 0.12)), 0.05)
+        self.safety_state_timeout = max(
+            float(rospy.get_param("~task_safety_state_timeout", 0.5)), 0.05)
         self.future_stamp_tolerance = max(
             float(rospy.get_param("~task_future_stamp_tolerance", 0.10)), 0.0)
         self.acquire_time = max(float(rospy.get_param("~task_acquire_time", 0.2)), 0.0)
@@ -119,6 +121,8 @@ class TaskManager:
         self.selected = None
         self.selected_received_mono = None
         self.emergency_stop = False
+        self.safety_state = None
+        self.safety_received_mono = None
         self.lock = threading.RLock()
 
         self.target_publisher = rospy.Publisher(
@@ -131,6 +135,8 @@ class TaskManager:
             "follow/selected_target", SelectedTarget, self.on_selected_target, queue_size=1)
         rospy.Subscriber(
             "follow/emergency_stop", Bool, self.on_emergency_stop, queue_size=1)
+        rospy.Subscriber(
+            "follow/safety_state", SafetyState, self.on_safety_state, queue_size=1)
         self.start_service = rospy.Service(
             "follow/task/start", StartTask, self.start_task)
         self.cancel_service = rospy.Service(
@@ -246,6 +252,23 @@ class TaskManager:
                     TaskState.STATE_CANCELLED, "emergency_stop", now_ros, now_mono)
                 self.publish_snapshot_locked(now_ros, now_mono)
 
+    def on_safety_state(self, message):
+        now_ros = rospy.Time.now()
+        now_mono = time.monotonic()
+        with self.lock:
+            self.safety_state = copy.deepcopy(message)
+            self.safety_received_mono = now_mono
+            safety_cancel = (
+                message.emergency_stop and self.state in self.ACTIVE_STATES
+                or not message.armed and self.state == TaskState.STATE_ACTION)
+            if safety_cancel:
+                self.emergency_stop = bool(message.emergency_stop)
+                reason = ("emergency_stop" if message.emergency_stop
+                          else "disarmed_during_action")
+                self.transition_locked(
+                    TaskState.STATE_CANCELLED, reason, now_ros, now_mono)
+                self.publish_snapshot_locked(now_ros, now_mono)
+
     def next_task_id_locked(self):
         self.task_sequence = (self.task_sequence % 4294967295) + 1
         self.task_id = self.task_sequence
@@ -303,7 +326,10 @@ class TaskManager:
             while len(self.request_records) > self.request_cache_size:
                 self.request_records.popitem(last=False)
             self.cancel_records.pop(task_id, None)
-            self.complete_records.pop(task_id, None)
+            # Completion records are keyed by the immutable ACTION token
+            # (task_id, revision). Task IDs are randomized per process and are
+            # never reused intentionally, so old bounded records can remain for
+            # idempotent retries.
             self.task_track_id = self.visual.track_id
             self.action = action
             self.task_timeout = timeout
@@ -351,16 +377,42 @@ class TaskManager:
         now_ros = rospy.Time.now()
         now_mono = time.monotonic()
         with self.lock:
-            fingerprint = (bool(request.action_success), str(request.detail).strip())
-            existing = self.complete_records.get(request.task_id)
+            completion_key = (int(request.task_id), int(request.revision))
+            fingerprint = (int(request.safety_revision), bool(request.action_success),
+                           str(request.detail).strip())
+            existing = self.complete_records.get(completion_key)
             if existing is not None:
                 if existing != fingerprint:
                     return CompleteTaskResponse(
                         False, "task completion was already applied with different results")
-                return CompleteTaskResponse(True, "task %u is already complete" % request.task_id)
+                self.complete_records.move_to_end(completion_key)
+                return CompleteTaskResponse(
+                    True, "task %u revision %u is already complete" % completion_key)
             if request.task_id != self.task_id:
                 return CompleteTaskResponse(
                     False, "task_id does not match current task %u" % self.task_id)
+            if request.revision == 0 or request.revision != self.revision:
+                return CompleteTaskResponse(
+                    False, "revision does not match current ACTION revision %u" % self.revision)
+            if (self.safety_state is None or self.safety_received_mono is None
+                    or not 0.0 <= now_mono - self.safety_received_mono <= self.safety_state_timeout
+                    or self.safety_state.header.stamp == rospy.Time(0)
+                    or not -self.future_stamp_tolerance <= (
+                        now_ros - self.safety_state.header.stamp).to_sec()
+                        <= self.safety_state_timeout):
+                return CompleteTaskResponse(False, "safety state is stale")
+            if request.safety_revision != self.safety_state.revision:
+                return CompleteTaskResponse(
+                    False, "safety revision does not match current state %u"
+                    % self.safety_state.revision)
+            if self.safety_state.emergency_stop or not self.safety_state.armed:
+                if self.state in self.ACTIVE_STATES:
+                    reason = ("emergency_stop" if self.safety_state.emergency_stop
+                              else "disarmed_during_action")
+                    self.transition_locked(
+                        TaskState.STATE_CANCELLED, reason, now_ros, now_mono)
+                    self.publish_snapshot_locked(now_ros, now_mono)
+                return CompleteTaskResponse(False, "current safety state rejects completion")
             if self.emergency_stop:
                 if self.state in self.ACTIVE_STATES:
                     self.transition_locked(
@@ -374,6 +426,12 @@ class TaskManager:
                     TaskState.STATE_FAILED, "task_timeout", now_ros, now_mono)
                 self.publish_snapshot_locked(now_ros, now_mono)
                 return CompleteTaskResponse(False, "task deadline has expired")
+            if (self.action_timeout > 0.0
+                    and now_mono - self.state_since_mono >= self.action_timeout):
+                self.transition_locked(
+                    TaskState.STATE_FAILED, "action_timeout", now_ros, now_mono)
+                self.publish_snapshot_locked(now_ros, now_mono)
+                return CompleteTaskResponse(False, "ACTION deadline has expired")
             detail = str(request.detail).strip()
             if request.action_success:
                 self.transition_locked(
@@ -382,7 +440,7 @@ class TaskManager:
             else:
                 self.transition_locked(
                     TaskState.STATE_FAILED, detail or "action_failed", now_ros, now_mono)
-            self.complete_records[request.task_id] = fingerprint
+            self.complete_records[completion_key] = fingerprint
             while len(self.complete_records) > self.request_cache_size:
                 self.complete_records.popitem(last=False)
             self.publish_snapshot_locked(now_ros, now_mono)

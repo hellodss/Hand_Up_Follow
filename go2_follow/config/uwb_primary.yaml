@@ -22,12 +22,35 @@ task_max_target_jump: 0.75
 task_request_cache_size: 256
 task_hold_confirm_time: 0.50
 task_selected_heartbeat_timeout: 0.12
+task_safety_state_timeout: 0.50
 task_action_timeout: 15.0
 task_total_timeout: 30.0
 task_max_timeout: 300.0
 task_terminal_state_hold: 2.0
 task_action: hello
 task_allowed_actions: [hello]
+
+# One-shot ACTION executor. Only dry_run is implemented on the current Jetson: it
+# validates gating and reports completion but does not command sound or posture.
+action_executor_rate: 25.0
+action_status_rate: 10.0
+action_backend: dry_run
+action_enabled_on_start: true
+action_require_armed: true
+action_allowed_actions: [hello]
+action_task_state_timeout: 0.70
+action_safety_state_timeout: 0.50
+action_cmd_vel_timeout: 0.50
+action_require_zero_velocity: true
+action_zero_velocity_threshold: 0.01
+action_zero_guard_time: 0.30
+action_start_guard_time: 0.20
+action_timeout: 10.0
+action_dry_run_duration: 0.50
+action_completion_retry_period: 0.20
+# Must be writable and unique per robot. The executor writes atomically below ~/.ros.
+action_journal_path: /home/sfnj/.ros/go2_follow/action_executor_journal.json
+action_journal_max_entries: 256
 
 uwb_timeout: 0.5
 uwb_adapter_rate: 20.0
