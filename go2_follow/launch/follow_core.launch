@@ -17,4 +17,10 @@
     <remap from="follow/command" to="$(arg command_topic)"/>
     <remap from="cmd_vel" to="$(arg cmd_vel_topic)"/>
   </node>
+
+  <node pkg="go2_follow" type="follow_status_node.py" name="follow_status_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <remap from="follow/command" to="$(arg command_topic)"/>
+    <remap from="cmd_vel" to="$(arg cmd_vel_topic)"/>
+  </node>
 </launch>

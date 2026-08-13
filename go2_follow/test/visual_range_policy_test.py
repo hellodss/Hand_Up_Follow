@@ -4,8 +4,9 @@ import time
 
 import rospy
 from geometry_msgs.msg import Twist
+from std_srvs.srv import SetBool
 
-from go2_follow.msg import FollowCommand, SelectedTarget, TrackedTarget
+from go2_follow.msg import FollowCommand, FollowStatus, SelectedTarget, TrackedTarget
 
 
 class PolicyTest:
@@ -13,10 +14,12 @@ class PolicyTest:
         self.selected = None
         self.command = None
         self.velocity = None
+        self.status = None
         self.publisher = rospy.Publisher("follow/visual_target", TrackedTarget, queue_size=1)
         rospy.Subscriber("follow/selected_target", SelectedTarget, self.on_selected, queue_size=1)
         rospy.Subscriber("follow/command", FollowCommand, self.on_command, queue_size=1)
         rospy.Subscriber("cmd_vel", Twist, self.on_velocity, queue_size=1)
+        rospy.Subscriber("follow/status", FollowStatus, self.on_status, queue_size=1)
 
     def on_selected(self, message):
         self.selected = message
@@ -26,6 +29,9 @@ class PolicyTest:
 
     def on_velocity(self, message):
         self.velocity = message
+
+    def on_status(self, message):
+        self.status = message
 
     def publish_target(self, x, y, valid=True, state=TrackedTarget.STATE_TRACKED, seconds=0.6):
         deadline = time.monotonic() + seconds
@@ -54,9 +60,19 @@ class PolicyTest:
             rospy.sleep(0.05)
         self.require(self.publisher.get_num_connections() > 0, "behavior manager did not subscribe")
 
+        # Motion is calculated while disarmed, but the physical output stays zero.
         self.publish_target(2.0, 0.0)
         self.require(self.selected.mode == SelectedTarget.MODE_APPROACH, "far target must APPROACH")
         self.require(self.command.vx > 0.2, "far target must command forward motion")
+        self.require(abs(self.velocity.linear.x) < 1e-5, "controller must default to disarmed")
+        self.require(self.status is not None and self.status.stop_reason == "disarmed",
+                     "status must explain disarmed stop")
+
+        rospy.wait_for_service("follow/set_armed", timeout=3.0)
+        arm = rospy.ServiceProxy("follow/set_armed", SetBool)
+        estop = rospy.ServiceProxy("follow/set_emergency_stop", SetBool)
+        self.require(arm(True).success, "arming service failed")
+        self.publish_target(2.0, 0.0, seconds=0.35)
         self.require(self.velocity.linear.x > 0.0, "controller must publish forward velocity")
 
         self.publish_target(2.0, -0.5)
@@ -70,6 +86,15 @@ class PolicyTest:
         self.publish_target(2.0, 0.0, seconds=0.35)
         self.require(self.selected.mode == SelectedTarget.MODE_APPROACH, "target movement must resume APPROACH")
         self.require(self.velocity.linear.x > 0.0, "resume must not wait for cooldown")
+
+        self.require(estop(True).success, "emergency stop service failed")
+        self.publish_target(2.0, 0.0, seconds=0.2)
+        self.require(abs(self.velocity.linear.x) < 1e-5, "emergency stop must override motion")
+        self.require(self.status.emergency_stop and self.status.stop_reason == "emergency_stop",
+                     "status must report emergency stop")
+        self.require(not arm(True).success, "arming while emergency stop is active must fail")
+        self.require(estop(False).success, "clearing emergency stop failed")
+        self.require(arm(True).success, "re-arming after emergency stop failed")
 
         self.publish_target(0.0, 0.0, valid=False, seconds=0.25)
         self.require(not self.selected.target.valid, "invalid source must invalidate selection")

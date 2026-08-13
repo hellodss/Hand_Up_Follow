@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+import math
+import threading
+
+import rospy
+from geometry_msgs.msg import Twist
+from std_msgs.msg import Bool
+
+from go2_follow.msg import FollowCommand, FollowStatus, SelectedTarget, TrackedTarget
+
+
+class FollowStatusNode:
+    def __init__(self):
+        self.rate_hz = max(float(rospy.get_param("~status_rate", 10.0)), 1.0)
+        self.stale_age = float(rospy.get_param("~selected_target_timeout", 0.7))
+        self.visual = None
+        self.visual_time = rospy.Time(0)
+        self.owner = None
+        self.owner_time = rospy.Time(0)
+        self.selected = None
+        self.selected_time = rospy.Time(0)
+        self.command = None
+        self.output = Twist()
+        self.armed = False
+        self.emergency_stop = False
+        self.lock = threading.Lock()
+        self.publisher = rospy.Publisher("follow/status", FollowStatus, queue_size=1)
+        rospy.Subscriber("follow/visual_target", TrackedTarget, self.on_visual, queue_size=1)
+        rospy.Subscriber("follow/owner_target", TrackedTarget, self.on_owner, queue_size=1)
+        rospy.Subscriber("follow/selected_target", SelectedTarget, self.on_selected, queue_size=1)
+        rospy.Subscriber("follow/command", FollowCommand, self.on_command, queue_size=1)
+        rospy.Subscriber("cmd_vel", Twist, self.on_output, queue_size=1)
+        rospy.Subscriber("follow/armed", Bool, self.on_armed, queue_size=1)
+        rospy.Subscriber("follow/emergency_stop", Bool, self.on_estop, queue_size=1)
+        self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
+
+    def on_visual(self, message):
+        with self.lock:
+            self.visual, self.visual_time = message, rospy.Time.now()
+
+    def on_owner(self, message):
+        with self.lock:
+            self.owner, self.owner_time = message, rospy.Time.now()
+
+    def on_selected(self, message):
+        with self.lock:
+            self.selected, self.selected_time = message, rospy.Time.now()
+
+    def on_command(self, message):
+        with self.lock:
+            self.command = message
+
+    def on_output(self, message):
+        with self.lock:
+            self.output = message
+
+    def on_armed(self, message):
+        with self.lock:
+            self.armed = message.data
+
+    def on_estop(self, message):
+        with self.lock:
+            self.emergency_stop = message.data
+
+    @staticmethod
+    def age(now, stamp):
+        return (now - stamp).to_sec() if stamp != rospy.Time(0) else float("inf")
+
+    def on_timer(self, _event):
+        now = rospy.Time.now()
+        with self.lock:
+            visual, owner, selected, command, output = self.visual, self.owner, self.selected, self.command, self.output
+            visual_age = self.age(now, self.visual_time)
+            owner_age = self.age(now, self.owner_time)
+            selected_age = self.age(now, self.selected_time)
+            armed, emergency_stop = self.armed, self.emergency_stop
+        status = FollowStatus()
+        status.header.stamp = now
+        status.visual_age, status.owner_age, status.selected_age = visual_age, owner_age, selected_age
+        status.visual_valid = visual is not None and visual.valid and visual_age <= self.stale_age
+        status.owner_valid = owner is not None and owner.valid and owner_age <= self.stale_age
+        status.armed, status.emergency_stop = armed, emergency_stop
+        status.output_vx, status.output_wz = output.linear.x, output.angular.z
+        if selected is not None:
+            status.policy = selected.policy
+            status.mode = selected.mode
+            status.selected_source = selected.target.source
+            status.target_state = selected.target.state
+            status.selected_valid = selected.target.valid and selected_age <= self.stale_age
+            x, y = selected.target.pose.position.x, selected.target.pose.position.y
+            status.target_distance = math.hypot(x, y)
+            status.target_bearing = math.atan2(y, x)
+        if command is not None:
+            status.requested_vx, status.requested_wz = command.vx, command.wz
+        if emergency_stop:
+            status.stop_reason = "emergency_stop"
+        elif not armed:
+            status.stop_reason = "disarmed"
+        elif selected is None or selected_age > self.stale_age:
+            status.stop_reason = "selected_target_stale"
+        elif not status.selected_valid:
+            status.stop_reason = "no_valid_target"
+        elif status.mode == SelectedTarget.MODE_HOLD:
+            status.stop_reason = "hold"
+        else:
+            status.stop_reason = ""
+        self.publisher.publish(status)
+
+
+def main():
+    rospy.init_node("follow_status_node")
+    FollowStatusNode()
+    rospy.spin()
+
+
+if __name__ == "__main__":
+    main()

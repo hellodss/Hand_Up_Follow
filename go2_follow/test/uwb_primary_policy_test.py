@@ -4,6 +4,7 @@ import time
 
 import rospy
 from geometry_msgs.msg import Twist
+from std_srvs.srv import SetBool
 
 from go2_follow.msg import FollowCommand, SelectedTarget, TrackedTarget, UwbState
 
@@ -62,10 +63,16 @@ class UwbPrimaryPolicyTest:
             rospy.sleep(0.05)
         self.require(self.uwb_pub.get_num_connections() > 0, "UWB adapter did not subscribe")
 
+        rospy.wait_for_service("follow/set_armed", timeout=3.0)
+        arm = rospy.ServiceProxy("follow/set_armed", SetBool)
+
         self.publish_inputs(0.7, uwb=(2.0, 0.4, True), visual=(0.0, 0.0, False))
         self.require(self.selected.mode == SelectedTarget.MODE_FOLLOW, "UWB target must drive FOLLOW")
         self.require(self.selected.target.source == TrackedTarget.SOURCE_UWB, "FOLLOW must select owner target")
         self.require(self.command.vx > 0.2 and self.command.wz > 0.0, "UWB distance/bearing must command motion")
+        self.require(abs(self.velocity.linear.x) < 1e-5, "controller must default to disarmed")
+        self.require(arm(True).success, "arming service failed")
+        self.publish_inputs(0.35, uwb=(2.0, 0.4, True), visual=(0.0, 0.0, False))
         self.require(self.velocity.linear.x > 0.0, "controller must accept FOLLOW velocity")
 
         self.publish_inputs(0.5, uwb=(2.0, 0.0, True), visual=(2.0, -0.4, True))

@@ -28,6 +28,28 @@ roslaunch go2_follow follow_with_vision.launch video_device:=/dev/video1 use_deb
 
 Before connecting a physical base, confirm `/cmd_vel` signs and tune the values in
 `config/visual_range.yaml`. The controller stops on stale commands, target loss and shutdown.
+It starts disarmed by default, so perception and decisions can be inspected without moving:
+
+```bash
+rosservice call /follow/set_armed "data: true"
+rosservice call /follow/set_armed "data: false"
+```
+
+Emergency stop always disarms the controller. It must be cleared before arming again:
+
+```bash
+rosservice call /follow/set_emergency_stop "data: true"
+rosservice call /follow/set_emergency_stop "data: false"
+```
+
+Inspect the complete runtime explanation with:
+
+```bash
+rostopic echo /follow/status
+```
+
+The status includes policy, mode, selected source, input ages, target distance and
+bearing, requested/output velocities, armed state, emergency-stop state and stop reason.
 
 Target loss uses three states: `TARGET_TRACKED`, `TARGET_COASTING`, and `TARGET_NONE`.
 Short detector misses coast with limited, decaying velocity; a loss longer than

@@ -9,11 +9,13 @@ find_package(catkin REQUIRED COMPONENTS
   sensor_msgs
   std_msgs
   tf2_ros
+  std_srvs
   yolo_msgs
 )
 
 add_message_files(FILES
   FollowCommand.msg
+  FollowStatus.msg
   RangeState.msg
   SelectedTarget.msg
   TargetObservation.msg
@@ -30,6 +32,7 @@ catkin_package(CATKIN_DEPENDS
   rospy
   sensor_msgs
   std_msgs
+  std_srvs
   tf2_ros
   yolo_msgs
 )
@@ -37,6 +40,7 @@ catkin_package(CATKIN_DEPENDS
 catkin_install_python(PROGRAMS
   scripts/follow_controller_node.py
   scripts/follow_decision_node.py
+  scripts/follow_status_node.py
   scripts/behavior_manager_node.py
   scripts/range_sensor_node.py
   scripts/target_localization_node.py

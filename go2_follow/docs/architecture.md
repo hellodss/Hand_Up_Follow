@@ -15,6 +15,10 @@ flowchart LR
   BM -->|SelectedTarget: target + source + mode| DEC[follow_decision]
   DEC -->|FollowCommand| CTRL[follow_controller]
   CTRL -->|Twist| BASE[cmd_vel]
+  STATUS[follow_status] --> DIAG[follow/status]
+  BM --> STATUS
+  DEC --> STATUS
+  CTRL --> STATUS
   LOC --> TF1[base_link → visual_target]
   BM --> TF2[base_link → selected_target]
 ```
@@ -75,5 +79,15 @@ roslaunch go2_follow uwb_primary_follow.launch
 视觉连续有效 `visual_acquire_time` 后切到 visual target 做精确 APPROACH；视觉丢失后回退到
 owner target。到达视觉目标死区时 HOLD，但目标再次移动会立即恢复 APPROACH，不使用固定冷却。
 来源选择和状态转换只由 `behavior_manager_node` 完成。
+
+## 安全启停与诊断
+
+控制器默认 `armed_on_start: false`。未解锁时仍执行感知、策略和速度计算，但最终 `/cmd_vel`
+保持为零。`/follow/set_armed` 用于解锁或上锁，`/follow/set_emergency_stop` 用于急停；急停会
+同时清除 armed，且急停未解除时拒绝重新解锁。
+
+`/follow/status` 汇总策略、模式、目标来源、各输入有效性与年龄、目标距离/方位、请求速度、
+实际输出速度和停车原因。常见 `stop_reason` 为 `disarmed`、`emergency_stop`、
+`selected_target_stale`、`no_valid_target` 和 `hold`。
 
 功能在短期分支开发，先同步至 Jetson 编译和运行测试，通过后才提交并推送 GitHub，最后合并回 `main`。

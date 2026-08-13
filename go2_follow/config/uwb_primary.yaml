@@ -39,5 +39,7 @@ lost_max_wz: 0.30
 rate: 25.0
 smooth_alpha: 0.2
 command_timeout: 0.5
+armed_on_start: false
+status_rate: 10.0
 max_accel_vx: 0.8
 max_accel_wz: 2.0
