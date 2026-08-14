@@ -39,7 +39,7 @@ def parse_args() -> argparse.Namespace:
 
 def download(url: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "go2-follow-ros-model-fetch/1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "hand-up-follow-model-fetch/1"})
     context = ssl.create_default_context()
     temporary_path = None
     try:

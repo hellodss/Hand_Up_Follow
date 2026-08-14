@@ -16,7 +16,7 @@
     "url": "https://huggingface.co/kaiyangzhou/osnet/resolve/01af85e82a9db4f3a4f6ed3a72ed9150bd416d04/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth?download=true",
     "sha256": "cf55163d78fc44c62c82f85ab62d39f10438679b5abe8c698ae08cfa84aa6e18",
     "size_bytes": 9336983,
-    "default_local_path": "go2_follow/models/reid/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth"
+    "default_local_path": "hand_up_follow/models/reid/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth"
   },
   "upstream_code": {
     "repository": "https://github.com/KaiyangZhou/deep-person-reid.git",
@@ -52,7 +52,7 @@
       ],
       "normalized": false
     },
-    "default_local_path": "go2_follow/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx",
+    "default_local_path": "hand_up_follow/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx",
     "opencv_parity": {
       "minimum_cosine_similarity": 0.9999,
       "maximum_normalized_absolute_error": 0.002

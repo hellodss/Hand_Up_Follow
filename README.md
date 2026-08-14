@@ -1,4 +1,8 @@
-# Go2 跟随系统架构、目标会话与可选 ReID 协议
+# Hand-Up Follow：通用 ROS1 人员跟随框架
+
+`hand_up_follow` 是一个与具体机器人底盘解耦的 ROS1 人员跟随框架。核心节点使用标准消息、TF 和
+可重映射的 `geometry_msgs/Twist` 接口；视觉检测、测距、UWB owner target 以及底盘驱动都作为
+可替换适配器接入。仓库中的 usb_cam + YOLO Pose 启动文件是参考 bringup，不是核心框架的硬依赖。
 
 系统使用一条长期主干，通过配置选择 <code>visual_range</code> 或
 <code>uwb_primary</code> 策略。第一阶段在两种策略共用的视觉链前增加
@@ -10,6 +14,8 @@ Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉�
 > （`catkin_test_results`：20 tests、0 errors、0 failures）。任务层同时修复了 TaskState/TaskTarget
 > 跨话题 revision 交接期间 HOLDING 被误判为离开保持区的问题；只有连续、同 revision 的新鲜 HOLD
 > 证据才会进入 ACTION。
+> `0.5.0` 的 `hand_up_follow` 包迁移也已在移走旧 `build/devel` 后完成干净构建与同一套全量回归；
+> 验证时旧 `go2_follow` 包、Python 模块和生成物均不可见。
 > Pose TensorRT engine 已实际加载，真实相机下 `/yolo/tracking` 与 `/follow/tracker_image` 约 30 Hz，
 > 并观测到 opaque ByteTrack ID、Pose 关键点、手势 `LOCKED` 会话及授权目标。验证期间
 > `armed=false`，控制输出重映射到 `/follow/test_cmd_vel` 且持续为零，真实 `/cmd_vel` 无发布者。
@@ -20,8 +26,8 @@ Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉�
 > 初步分数，并在 `armed=false`、测试速度话题下连续完成 4 次同会话自动重关联；但这不是充分标定，
 > **仍缺少多人同框、相似衣服、遮挡和不同光照的标注样本，也不提供生物身份或永久身份保证**。
 >
-> 这不代表 Go2 底盘物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
-> 真实底盘前还必须选择并标定测距传感器、完成底盘适配器/硬件 watchdog 和受控场地测试。
+> 这不代表任何真实底盘的物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
+> 任意物理平台前还必须选择并标定测距传感器、完成对应底盘适配器/硬件 watchdog 和受控场地测试。
 
 ## 数据流
 
@@ -69,6 +75,10 @@ raw /yolo/tracking
 会话管理器同时检查 tracker ID、会话 ID、时间戳、frame、置信度、方差和位置跳变后，才重新发布
 <code>/follow/visual_target</code>。ROS 1 本身没有发布者身份认证，因此部署时还必须限制 ROS
 Master/网络访问，避免额外节点绕过会话管理器直接伪造权威话题。
+
+参考视觉 bringup 使用 `usb_cam`、`yolo_bringup` 和 `yolo_msgs/DetectionArray`。替换检测器时可以发布
+兼容的 DetectionArray；完全不同的感知栈也可以从 `TargetObservation`/`TrackedTarget` 适配层接入。
+核心行为和控制节点不依赖摄像头品牌、YOLO 模型或具体底盘 SDK。
 
 ## Pose、ByteTrack 与手势会话
 
@@ -217,25 +227,25 @@ visual_range_follow.launch
 视觉主导入口：
 
 ~~~bash
-source /home/sfnj/follow_ws/devel/setup.bash
-roslaunch go2_follow visual_range_follow.launch
+source /path/to/catkin_ws/devel/setup.bash
+roslaunch hand_up_follow visual_range_follow.launch
 ~~~
 
 UWB 主导入口：
 
 ~~~bash
-source /home/sfnj/follow_ws/devel/setup.bash
-roslaunch go2_follow uwb_primary_follow.launch
+source /path/to/catkin_ws/devel/setup.bash
+roslaunch hand_up_follow uwb_primary_follow.launch
 ~~~
 
 UWB 入口还会启动 task_manager、dry_run action_executor 和 UWB adapter。没有 UWB 硬件时默认
 是 <code>available=false</code> 占位节点；真实 UWB 发布 <code>/uwb/state</code> 时传入
-<code>use_uwb_placeholder:=false</code>。dry_run 只验证任务握手，不会播放声音或执行 Go2 姿态。
+<code>use_uwb_placeholder:=false</code>。dry_run 只验证任务握手，不会播放声音或执行机器人姿态动作。
 
 安全观察真实 ReID 分数时继续使用测试速度话题，并保持控制器未解锁：
 
 ~~~bash
-roslaunch go2_follow visual_range_follow.launch \
+roslaunch hand_up_follow visual_range_follow.launch \
   use_reid:=true reid_observe_only:=true reid_auto_relink:=false \
   cmd_vel_topic:=/follow/test_cmd_vel
 ~~~
@@ -248,7 +258,7 @@ python3 tools/reid/fetch_upstream.py
 python3 tools/reid/export_onnx.py --opencv-smoke-test
 ~~~
 
-目标文件为 `go2_follow/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx`，Jetson 验证 SHA-256 为
+目标文件为 `hand_up_follow/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx`，Jetson 验证 SHA-256 为
 `f667c7c3ecca106f3b093699e97ed43ed87a16a216464880bb6468cdf85bede7`。启动时必须提供并匹配这个 SHA；
 空 SHA 或错误模型会使 backend 保持 `unhealthy`，不建立 gallery、不产生候选并记录错误；backend
 进程真正退出时，`required=true` 才会终止该 launch。该静态模型输入为 `[1,3,256,128]`，输出为
@@ -260,15 +270,16 @@ TensorRT engine 与 Jetson 的架构、TensorRT/CUDA 版本和导出环境耦合
 不要在笔记本生成 engine 后直接复制。先把 <code>yolov8n-pose.pt</code> 放到 Jetson，然后执行：
 
 ~~~bash
-mkdir -p /home/sfnj/follow_ws/src/yolo_ros/models
-cd /home/sfnj/follow_ws/src/yolo_ros/models
+POSE_MODEL_DIR="$(rospack find hand_up_follow)/models/pose"
+mkdir -p "$POSE_MODEL_DIR"
+cd "$POSE_MODEL_DIR"
 yolo export model=yolov8n-pose.pt format=engine imgsz=320,416 device=0 half=True
 ~~~
 
 三个生产入口的默认模型路径均为：
 
 ~~~text
-/home/sfnj/follow_ws/src/yolo_ros/models/yolov8n-pose.engine
+$(rospack find hand_up_follow)/models/pose/yolov8n-pose.engine
 ~~~
 
 默认 launch 的网络输入是 height=320、width=416；重新导出不同尺寸时必须同步修改
@@ -457,10 +468,21 @@ REIDENTIFYING 全局停车、旧 candidate
 第一阶段相机、Pose engine、ByteTrack、手势时序和授权门控已经通过真实相机观察；第二阶段已完成
 协议、后端和模型运行时，并完成一次本人/一位旁人的初步分数采样及 4 次隔离自动重关联。该样本量
 仍不足以标定多人同框、相似衣服、遮挡和光照下的误关联率。仓库仍使用 constant range 测试距离，
-且没有真实 Go2 底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
+且没有真实物理底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
 逐项完成，不能用 20 个软件测试替代。
 
 ## 协议迁移与当前限制
+
+### 从 `go2_follow` 迁移到 `hand_up_follow`
+
+`0.5.0` 将 ROS 包由 `go2_follow` 重命名为 `hand_up_follow`。话题、服务名称和消息字段保持不变，
+但 ROS datatype 的包前缀已经改变，例如 `go2_follow/TrackedTarget` 变为
+`hand_up_follow/TrackedTarget`。这是破坏性迁移：必须停止全部旧节点，清理工作区的 `build`、
+`devel`（以及存在时的 `install`）后全量重编，并重新 source 新工作区。所有外部 Python import、
+launch、消息/服务客户端及 rosbag 回放流程也必须同时升级；旧、新 datatype 不能在同一权威话题上混用。
+Git 忽略的本地模型不会随包目录自动迁移：应把 ReID ONNX 放到 `hand_up_follow/models/reid/`，把目标
+平台生成的 Pose engine 放到 `hand_up_follow/models/pose/`，并在启动前重新校验文档给出的 SHA-256；
+也可以通过 launch 的 `model:=` 与 `reid_model_path:=` 显式指定其他绝对路径。
 
 现有任务/动作层包含 `TaskState`、`TaskTarget`、`SafetyState`、`ActionStatus` 和任务服务；
 目标会话与第二阶段协议又新增 `TargetSession`、`ReidCandidate`、`ReidResult` 与
@@ -505,11 +527,10 @@ BLOCKED/CLAIMED/RUNNING/REPORTING/SUCCEEDED/FAILED/CANCELLED 以及门控细节�
 执行器实例共享 journal 后重复派发。若进程启动时只看到锁存的 ACTION，
 却没有在本进程观察到合法的 HOLDING→ACTION 新 revision 边沿，则保持 BLOCKED、不派发也不冒充完成；
 任务随后由 ACTION 超时、取消或人工处置关闭。这样不会在进程重启后自动重放可能已经发生的物理动作。默认路径是
-`/home/sfnj/.ros/go2_follow/action_executor_journal.json`；目录必须可写，而且多台机器人不能共享同一
+`~/.ros/hand_up_follow/action_executor_journal.json`；目录必须可写，而且多台机器人不能共享同一
 journal 文件。条目数量由 `action_journal_max_entries` 限制。
 
 当前唯一实现的 backend 是 `dry_run`：等待短暂配置时长后完成任务，但不调用音频、灯光、姿态或
-Unitree 运动接口。目标 Jetson 当前没有 `unitree_sdk2py`、`go2_webrtc_driver`/WebRTC 音频依赖，
-因此本阶段没有真实 `Hello()` 或音频播放后端，也不会把 dry-run 报告描述为机器人真实动作成功。
-未来接入物理后端时必须独立做硬件安全审查，默认 disabled，并保持相同白名单、零速门控、急停、
-超时、取消和 journal 约束。
+任何平台专用运动接口。仓库当前不包含真实硬件 action backend，也不会把 dry-run 报告描述为机器人
+真实动作成功。未来无论接入 Unitree、轮式底盘还是其他平台适配器，都必须独立做硬件安全审查，
+默认 disabled，并保持相同白名单、零速门控、急停、超时、取消和 journal 约束。

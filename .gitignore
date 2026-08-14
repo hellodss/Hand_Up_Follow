@@ -3,8 +3,13 @@ __pycache__/
 .pytest_cache/
 
 # Downloaded/generated ReID artifacts are reproducible from tools/reid/.
-/go2_follow/models/reid/*.pth
-/go2_follow/models/reid/*.onnx
-/go2_follow/models/reid/*.sha256
-/go2_follow/models/reid/*.provenance.json
+/hand_up_follow/models/reid/*.pth
+/hand_up_follow/models/reid/*.onnx
+/hand_up_follow/models/reid/*.sha256
+/hand_up_follow/models/reid/*.provenance.json
 /.cache/reid/
+
+# Pose engines are generated on the target platform; keep only their documentation.
+/hand_up_follow/models/pose/*.pt
+/hand_up_follow/models/pose/*.onnx
+/hand_up_follow/models/pose/*.engine

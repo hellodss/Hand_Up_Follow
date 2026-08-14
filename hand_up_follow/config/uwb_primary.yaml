@@ -1,0 +1,160 @@
+# UWB continuously follows the owner. Vision may take control for a precise
+# approach only while an explicitly started visual task is active. A hard visual
+# loss fails that task; it is never treated as permission to acquire another person.
+behavior_policy: uwb_primary
+behavior_rate: 25.0
+selected_target_timeout: 0.7
+base_frame: base_link
+selected_target_frame: selected_target
+owner_target_frame: owner_target
+visual_target_frame: visual_target
+task_state_required: true
+
+# Pose + ByteTrack target session used to authorize a visual approach target.
+target_class: person
+min_conf: 0.7
+tracking_min_conf: 0.15
+min_box_height: 24.0
+min_box_height_fraction: 0.05
+camera_horizontal_fov: 1.0471975512
+publish_tracker_image: true
+roi_norm: [0.33, 0.10, 0.67, 0.80]
+lock_iou_min: 0.25
+target_grace_timeout: 0.25
+target_hard_timeout: 0.70
+target_lock_required: true
+target_session_timeout: 0.50
+camera_frame: usb_cam
+output_topic: follow/visual_candidate
+gesture_min_person_confidence: 0.55
+session_min_tracking_confidence: 0.15
+session_min_motion_confidence: 0.15
+gesture_keypoint_min_score: 0.35
+gesture_raise_margin_ratio: 0.05
+gesture_lock_confirm_time: 0.80
+gesture_unlock_confirm_time: 1.00
+gesture_min_frames: 8
+gesture_gap_timeout: 0.20
+gesture_lock_cooldown: 0.75
+session_target_grace_timeout: 0.25
+session_target_hard_timeout: 2.00
+detection_timeout: 0.50
+future_stamp_tolerance: 0.10
+session_max_bbox_jump_ratio: 1.50
+session_max_target_jump: 0.75
+session_max_position_variance: 4.0
+session_terminal_hold: 1.00
+session_rate: 25.0
+reid_enabled: false
+reid_auto_relink: false
+reid_result_timeout: 0.50
+reid_search_timeout: 30.00
+reid_match_threshold: 0.82
+reid_single_candidate_threshold: 0.82
+reid_margin_threshold: 0.10
+reid_min_quality: 0.40
+reid_confirm_frames: 5
+reid_confirm_time: 0.30
+reid_candidate_gap_timeout: 0.30
+reid_detection_cache_timeout: 1.00
+reid_detection_cache_size: 128
+reid_max_result_detection_skew: 0.50
+observe_only: true
+session_timeout: 0.50
+input_timeout: 0.50
+sync_queue_size: 12
+pending_cache_size: 48
+pending_cache_timeout: 1.00
+min_detection_confidence: 0.40
+min_enrollment_quality: 0.55
+min_candidate_quality: 0.30
+min_visible_fraction: 0.70
+min_crop_width: 24
+min_crop_height: 48
+min_crop_area_ratio: 0.003
+quality_reference_area_ratio: 0.03
+min_aspect_ratio: 0.80
+max_aspect_ratio: 6.00
+min_laplacian_variance: 0.0
+quality_blur_reference: 0.0
+gallery_min_samples: 8
+gallery_max_samples: 16
+enrollment_min_interval: 0.45
+embedding_dim: 512
+max_candidates_per_frame: 4
+
+# Explicit visual-task gate and lifecycle. The action name is diagnostic metadata;
+# ACTION keeps the base stopped and does not execute a gesture or sound by itself.
+task_rate: 25.0
+task_state_timeout: 0.70
+task_visual_timeout: 0.70
+task_acquire_time: 0.20
+task_visual_loss_timeout: 0.70
+task_future_stamp_tolerance: 0.10
+task_max_target_jump: 0.75
+task_request_cache_size: 256
+task_hold_confirm_time: 0.50
+task_selected_heartbeat_timeout: 0.12
+task_safety_state_timeout: 0.50
+task_action_timeout: 15.0
+task_total_timeout: 30.0
+task_max_timeout: 300.0
+task_terminal_state_hold: 2.0
+task_action: hello
+task_allowed_actions: [hello]
+
+# One-shot ACTION executor. Only dry_run is implemented on the current Jetson: it
+# validates gating and reports completion but does not command sound or posture.
+action_executor_rate: 25.0
+action_status_rate: 10.0
+action_backend: dry_run
+action_enabled_on_start: true
+action_require_armed: true
+action_allowed_actions: [hello]
+action_task_state_timeout: 0.70
+action_safety_state_timeout: 0.50
+action_cmd_vel_timeout: 0.50
+action_require_zero_velocity: true
+action_zero_velocity_threshold: 0.01
+action_zero_guard_time: 0.30
+action_start_guard_time: 0.20
+action_timeout: 10.0
+action_dry_run_duration: 0.50
+action_completion_retry_period: 0.20
+# The node default is ~/.ros/hand_up_follow/action_executor_journal.json. Override
+# it per robot when several systems share a filesystem.
+action_journal_max_entries: 256
+
+uwb_timeout: 0.5
+uwb_adapter_rate: 20.0
+uwb_orientation_sign: 1.0
+uwb_position_variance: 0.25
+
+desired_distance: 1.2
+distance_tolerance: 0.15
+heading_tolerance: 0.10
+
+# Reference-system tuning retained for the next implementation phase.
+dead_band_d: 1.2
+dist_slowdown: 1.0
+dead_band_o: 0.2
+slowdown_angle: 1.0471975512
+max_vx_follow: 0.9
+max_wz_follow: 0.96
+
+decision_rate: 25.0
+k_distance: 0.8
+k_heading: 1.2
+max_vx: 0.4
+max_wz: 0.96
+lost_velocity_decay: 0.85
+lost_max_vx: 0.10
+lost_max_wz: 0.30
+
+rate: 25.0
+smooth_alpha: 0.2
+command_timeout: 0.5
+armed_on_start: false
+status_rate: 10.0
+max_accel_vx: 0.8
+max_accel_wz: 2.0

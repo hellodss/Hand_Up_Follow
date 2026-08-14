@@ -1,6 +1,6 @@
 # OSNet-x0.25 MSMT17 model pipeline
 
-This directory reproduces the static ReID model used by `go2_follow` without
+This directory reproduces the static ReID model used by `hand_up_follow` without
 committing binary model artifacts. The manifest pins the official checkpoint,
 its byte size and SHA-256, the exact deep-person-reid source revision, ONNX
 opset 12, static tensor shapes, preprocessing, and acceptance checks.

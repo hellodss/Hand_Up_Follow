@@ -1,0 +1,6 @@
+<launch>
+  <include file="$(find hand_up_follow)/launch/follow_core.launch">
+    <arg name="config" value="$(find hand_up_follow)/config/visual_range.yaml"/>
+  </include>
+  <test test-name="visual_range_policy" pkg="hand_up_follow" type="visual_range_policy_test.py" time-limit="20"/>
+</launch>
