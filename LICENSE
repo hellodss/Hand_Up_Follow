@@ -1,0 +1,13 @@
+This repository is a multi-license aggregate. No single license applies to
+every directory.
+
+- go2_follow/ is licensed under the MIT License. See go2_follow/LICENSE.
+- yolo_ros/ is licensed under the GNU General Public License, version 3.
+  See yolo_ros/LICENSE and the package metadata in that directory.
+- The OSNet model tooling and derived model attribution are documented under
+  tools/reid/. The upstream OSNet code and weights retain Kaiyang Zhou's MIT
+  License; see LICENSES/OSNet-MIT.txt.
+
+Third-party dependencies and downloaded model artifacts may carry additional
+terms. Their inclusion in a local runtime environment does not change the
+licenses of the source directories listed above.

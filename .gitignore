@@ -1,3 +1,10 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Downloaded/generated ReID artifacts are reproducible from tools/reid/.
+/go2_follow/models/reid/*.pth
+/go2_follow/models/reid/*.onnx
+/go2_follow/models/reid/*.sha256
+/go2_follow/models/reid/*.provenance.json
+/.cache/reid/

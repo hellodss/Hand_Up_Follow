@@ -221,7 +221,17 @@ class ActionTaskIntegrationHarness:
         self.publish_target_for(0.30, 1.20, 0.00, track_id=18)
         self.wait_for_task_state(cancelled_id, TaskState.STATE_HOLDING)
         self.publish_target_for(0.30, 1.20, 0.00, track_id=18)
-        self.wait_for_task_state(cancelled_id, TaskState.STATE_ACTION)
+        cancel_action = self.wait_for_task_state(
+            cancelled_id, TaskState.STATE_ACTION)
+        self.wait_until(
+            lambda: any(
+                message.task_revision == cancel_action.revision
+                and message.state == ActionStatus.STATE_RUNNING
+                and message.dispatch_count == 1
+                for message in self.action_messages(cancelled_id)),
+            1.0,
+            "dry-run executor did not enter RUNNING before disarm",
+        )
         self.require(arm(False).success, "disarm during ACTION failed")
         cancelled_state = self.wait_for_task_state(
             cancelled_id, TaskState.STATE_CANCELLED, timeout=1.0)

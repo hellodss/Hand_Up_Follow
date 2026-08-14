@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "model": {
+    "id": "osnet_x0_25_msmt17",
+    "architecture": "osnet_x0_25",
+    "training_dataset": "MSMT17 combineall",
+    "classifier_num_classes": 4101,
+    "feature_dimension": 512,
+    "purpose": "person re-identification embedding extraction"
+  },
+  "weights": {
+    "repository": "https://huggingface.co/kaiyangzhou/osnet",
+    "repository_revision": "a5c5cc037c24235cda3b21085b93ad77c9616224",
+    "artifact_commit": "01af85e82a9db4f3a4f6ed3a72ed9150bd416d04",
+    "path": "osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth",
+    "url": "https://huggingface.co/kaiyangzhou/osnet/resolve/01af85e82a9db4f3a4f6ed3a72ed9150bd416d04/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth?download=true",
+    "sha256": "cf55163d78fc44c62c82f85ab62d39f10438679b5abe8c698ae08cfa84aa6e18",
+    "size_bytes": 9336983,
+    "default_local_path": "go2_follow/models/reid/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth"
+  },
+  "upstream_code": {
+    "repository": "https://github.com/KaiyangZhou/deep-person-reid.git",
+    "commit": "f8cd150fdf77e8d9e1ed143b7f308c2c609ded50",
+    "default_checkout_path": ".cache/reid/deep-person-reid",
+    "model_source_path": "torchreid/models/osnet.py",
+    "model_source_sha256": "c7c1c29187d6330f859c91da229271531920464c7011aec13842a086b2263cae",
+    "model_zoo_url": "https://github.com/KaiyangZhou/deep-person-reid/blob/f8cd150fdf77e8d9e1ed143b7f308c2c609ded50/docs/MODEL_ZOO.md",
+    "official_google_drive_url": "https://drive.google.com/file/d/1Kkx2zW89jq_NETu4u42CFZTMVD5Hwm6e/view?usp=sharing"
+  },
+  "conversion": {
+    "format": "ONNX",
+    "opset": 12,
+    "static_shapes": true,
+    "weight_loading": "strict",
+    "input": {
+      "name": "images",
+      "dtype": "float32",
+      "shape": [
+        1,
+        3,
+        256,
+        128
+      ],
+      "layout": "NCHW"
+    },
+    "output": {
+      "name": "embeddings",
+      "dtype": "float32",
+      "shape": [
+        1,
+        512
+      ],
+      "normalized": false
+    },
+    "default_local_path": "go2_follow/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx",
+    "opencv_parity": {
+      "minimum_cosine_similarity": 0.9999,
+      "maximum_normalized_absolute_error": 0.002
+    },
+    "expected_artifact": {
+      "sha256": "f667c7c3ecca106f3b093699e97ed43ed87a16a216464880bb6468cdf85bede7",
+      "fingerprint": "sha256:f667c7c3ecca106f3b093699e97ed43ed87a16a216464880bb6468cdf85bede7",
+      "size_bytes": 891620,
+      "reference_environment": {
+        "platform": "Jetson Linux aarch64",
+        "python": "3.8.10",
+        "torch": "2.1.0a0+41361538.nv23.06",
+        "torch_cuda": "11.4",
+        "onnx": "1.17.0",
+        "opencv": "4.8.1",
+        "reference_device": "cuda",
+        "runtime": "OpenCV-DNN CPU"
+      }
+    },
+    "generated_files": [
+      "<onnx>.sha256",
+      "<onnx>.provenance.json"
+    ]
+  },
+  "preprocess": {
+    "source_color_space": "RGB",
+    "resize": {
+      "height": 256,
+      "width": 128,
+      "interpolation": "bilinear",
+      "keep_aspect_ratio": false,
+      "letterbox": false
+    },
+    "tensor_dtype": "float32",
+    "channel_order": "RGB",
+    "layout": "NCHW",
+    "scale": 0.00392156862745098,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "postprocess": {
+    "l2_normalize_embeddings": true,
+    "l2_epsilon": 1e-12,
+    "similarity": "cosine"
+  },
+  "license": {
+    "spdx": "MIT",
+    "upstream_license_url": "https://github.com/KaiyangZhou/deep-person-reid/blob/f8cd150fdf77e8d9e1ed143b7f308c2c609ded50/LICENSE",
+    "model_card_url": "https://huggingface.co/kaiyangzhou/osnet/tree/a5c5cc037c24235cda3b21085b93ad77c9616224",
+    "attribution": "Copyright (c) 2019 Kaiyang Zhou"
+  },
+  "reproduction": {
+    "commands": [
+      "python3 tools/reid/download_model.py",
+      "python3 tools/reid/fetch_upstream.py",
+      "python3 tools/reid/export_onnx.py --opencv-smoke-test"
+    ],
+    "acceptance_checks": [
+      "the downloaded PTH size and SHA-256 match this manifest before torch.load",
+      "the OSNet source file SHA-256 and, when available, Git HEAD match this manifest",
+      "all 4101-class checkpoint parameters load with strict=True",
+      "the ONNX default-domain opset is exactly 12",
+      "ONNX input and output names, dtypes, and static shapes match this manifest",
+      "onnx.checker accepts the model",
+      "the reference-device PyTorch output is finite (auto selects CUDA before CPU)",
+      "the optional OpenCV-DNN smoke test meets the manifest cosine and L2-normalized absolute-error thresholds",
+      "the generated ONNX byte size and SHA-256 match the Jetson reference artifact",
+      "the generated ONNX SHA-256 and tool versions are written beside the artifact"
+    ],
+    "git_policy": "Do not commit downloaded PTH files, generated ONNX files, or generated checksum/provenance sidecars."
+  }
+}

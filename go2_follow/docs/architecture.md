@@ -5,17 +5,19 @@
 Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。第二阶段在
 不改变默认行为的前提下增加可选 ReID proposal/reacquisition 协议和全局停车屏障。
 
-> 当前状态（2026-08-14）：**第一阶段感知/会话链与第二阶段 ReID 协议、安全门控均已完成软件验收**。
-> Jetson 工作区全量编译通过，9 个 rostest 入口串行全量通过（`catkin_test_results`：
-> 18 tests、0 errors、0 failures）；一次 ACTION 集成测试瞬态失败时系统保持 fail-closed，随后该用例
-> 单独重跑和完整全量重跑均通过。
+> 当前状态（2026-08-14）：**第一阶段感知/会话链，以及第二阶段 ReID 协议、OSNet 后端和安全门控
+> 均已完成软件级验收**。Jetson 工作区全量编译通过，10 个 rostest 入口串行全量通过
+> （`catkin_test_results`：20 tests、0 errors、0 failures）。任务层同时修复了 TaskState/TaskTarget
+> 跨话题 revision 交接期间 HOLDING 被误判为离开保持区的问题；只有连续、同 revision 的新鲜 HOLD
+> 证据才会进入 ACTION。
 > Pose TensorRT engine 已实际加载，真实相机下 `/yolo/tracking` 与 `/follow/tracker_image` 约 30 Hz，
 > 并观测到 opaque ByteTrack ID、Pose 关键点、手势 `LOCKED` 会话及授权目标。验证期间
 > `armed=false`，决策层可请求转向但实际 `/cmd_vel` 持续为零。
 >
-> ReID 验收使用协议级 mock backend，覆盖重放、乱序、上下文变化、多帧确认、重新绑定和全局停车；
-> 仓库目前**没有真实 ReID backend、OSNet 模型或外观 embedding 推理**，因此不能声称已经完成真实人物
-> 身份重识别。真实 OSNet backend 是下一增量。
+> 仓库已提供 OpenCV-DNN CPU ReID backend、可复现的 OSNet-x0.25 MSMT17 模型供应链和严格模型
+> SHA-256 校验；模型已在 Jetson 上完成 PyTorch/OpenCV 一致性及真实 ONNX 推理验证。默认仍为
+> `use_reid=false`、`reid_observe_only=true`、`reid_auto_relink=false`：当前完成的是安全接线与分数观察，
+> **尚未完成真人正负样本阈值标定，也不提供生物身份或永久身份保证**。
 >
 > 这不代表 Go2 底盘物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
 > 真实底盘前还必须选择并标定测距传感器、完成底盘适配器/硬件 watchdog 和受控场地测试。
@@ -32,7 +34,7 @@ flowchart LR
   TRACK -->|"/follow/target_observation"| LOC["target_localization"]
   RANGE["RangeState<br/>当前 constant 仅测试"] --> LOC
   LOC -->|"/follow/visual_candidate<br/>未授权候选"| SESSION
-  BYTE -.->|"精确检测源帧"| REID["可选外部 ReID backend<br/>当前尚未实现"]
+  BYTE -.->|"精确 Image + Detection Header"| REID["reid_backend_node<br/>OSNet / OpenCV-DNN CPU"]
   SESSION -.->|"TargetSession 上下文"| REID
   REID -.->|"/follow/reid_result<br/>仅身份提案"| SESSION
   SESSION -->|"/follow/visual_target<br/>已授权目标"| BM["behavior_manager"]
@@ -133,11 +135,11 @@ ByteTrack 是基于运动与框匹配的多目标跟踪器，**不是 ReID，也
 
 ## 第二阶段：可选 ReID proposal/reacquisition 协议
 
-第二阶段实现的是 **ReID 提案协议、权威校验和安全状态机**，不是 ReID 神经网络本身。预期流程为：
+第二阶段由 **ReID 提案协议、权威校验、安全状态机和可选 OSNet 推理后端**组成。实际流程为：
 
 ~~~text
 相机/检测 + 当前 TargetSession 上下文
-  → 外部 ReID backend（仓库当前未实现）
+  → reid_backend_node（精确 Image/Detection 同步、gallery、OSNet embedding）
   → /follow/reid_result 身份提案
   → target_session_manager 校验上下文、精确源帧和多帧证据
   → 可选重新绑定 tracker_id
@@ -165,13 +167,19 @@ revision 权威非 REIDENTIFYING 状态清除；乱序、相同 revision 冲突�
 失联都不能自行恢复运动。因此 backend 延迟、崩溃或恶意重放的结果是保持停车或释放会话，而不是
 换人继续移动。
 
-所有生产配置都默认 `reid_enabled: false`、`reid_auto_relink: false`，所有 launch 入口对应默认
-`use_reid:=false`、`reid_auto_relink:=false`。前者关闭时，
+`reid_backend_node` 只订阅图像、ByteTrack 结果和 TargetSession，只发布 `/follow/reid_result`；它不发布
+目标或速度，也不调用 armed 服务。LOCKED/COASTING 期间仅从当前授权 tracker 低频建立 gallery，进入
+REIDENTIFYING 后冻结 gallery 并比较候选余弦相似度。Image 与 DetectionArray 必须具有完全一致的
+`seq + stamp + frame_id`，backend 还必须等待会话管理器回显同一个检测 Header，才会处理该帧。
+模型文件缺失、SHA 不符、输出维度/有限性错误、authority 变化、推理故障或超过每帧候选上限都会
+fail-closed；候选超限时整帧返回空提案，不能把截断后的集合误当作完整 runner-up 集合。
+
+所有生产配置都默认 `reid_enabled: false`、`reid_auto_relink: false`、`observe_only: true`，所有 launch
+入口对应默认 `use_reid:=false`、`reid_auto_relink:=false`、`reid_observe_only:=true`。前者关闭时，
 目标硬丢失仍完全保持第一阶段的直接 RELEASED 行为；只打开 `use_reid` 时可以观察 proposal 诊断，
-但不会自动改变 tracker 绑定。自动重关联必须再显式打开 `reid_auto_relink`。当前仓库没有启动 ReID
-backend 的 launch 节点，也没有 OSNet 权重、embedding gallery 持久化或 TensorRT engine；下一增量
-是实现并独立验证真实 OSNet backend，在完成模型精度、性能和真实多人遮挡测试前不得把协议 mock
-结果描述为真实身份识别。
+但 observe-only 会把所有候选质量强制置零，不能改变 tracker 绑定。自动重关联必须同时显式设置
+`reid_observe_only:=false reid_auto_relink:=true`；在真人正负样本、相似衣服和多人遮挡阈值标定完成前
+禁止打开这两个运动相关门。gallery 只存在于当前进程内，不跨重启恢复。
 
 ## Launch 结构
 
@@ -184,6 +192,7 @@ visual_range_follow.launch
 │   └── debug_node（按配置启用）
 └── follow.launch
     ├── target_session_manager_node（required）
+    ├── reid_backend_node（use_reid_backend=true 时 required）
     ├── range_sensor_node
     ├── target_tracker_node（target_lock_required=true）
     ├── target_localization_node（输出 visual_candidate）
@@ -198,8 +207,8 @@ visual_range_follow.launch
 
 生产相机入口默认 <code>use_tracking:=true use_target_lock:=true</code>。低层
 <code>follow.launch</code> 为兼容逻辑测试仍默认关闭 target lock，不能把该默认值当作真机部署建议。
-<code>follow_with_vision.launch</code> 是旧命令兼容别名。ReID 的两个开关在所有入口都默认关闭；launch
-只把开关传给会话管理器，不会启动仓库中不存在的 backend。
+<code>follow_with_vision.launch</code> 是旧命令兼容别名。ReID 默认关闭；`use_reid:=true` 会同时启用
+协议和真实 backend，但 backend 默认 observe-only，且 manager 的自动重关联门仍关闭。
 
 视觉主导入口：
 
@@ -218,6 +227,28 @@ roslaunch go2_follow uwb_primary_follow.launch
 UWB 入口还会启动 task_manager、dry_run action_executor 和 UWB adapter。没有 UWB 硬件时默认
 是 <code>available=false</code> 占位节点；真实 UWB 发布 <code>/uwb/state</code> 时传入
 <code>use_uwb_placeholder:=false</code>。dry_run 只验证任务握手，不会播放声音或执行 Go2 姿态。
+
+安全观察真实 ReID 分数时继续使用测试速度话题，并保持控制器未解锁：
+
+~~~bash
+roslaunch go2_follow visual_range_follow.launch \
+  use_reid:=true reid_observe_only:=true reid_auto_relink:=false \
+  cmd_vel_topic:=/follow/test_cmd_vel
+~~~
+
+模型二进制不进入普通 Git。仓库根目录提供固定权重、上游 revision、预处理和校验值的可复现工具：
+
+~~~bash
+python3 tools/reid/download_model.py
+python3 tools/reid/fetch_upstream.py
+python3 tools/reid/export_onnx.py --opencv-smoke-test
+~~~
+
+目标文件为 `go2_follow/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx`，Jetson 验证 SHA-256 为
+`f667c7c3ecca106f3b093699e97ed43ed87a16a216464880bb6468cdf85bede7`。启动时必须提供并匹配这个 SHA；
+空 SHA 或错误模型会使 backend 保持 `unhealthy`，不建立 gallery、不产生候选并记录错误；backend
+进程真正退出时，`required=true` 才会终止该 launch。该静态模型输入为 `[1,3,256,128]`，输出为
+512 维 L2 embedding。Jetson OpenCV-DNN CPU 单裁剪实测 P50 约 17.9 ms、P95 约 27.0 ms。
 
 ### Jetson 上生成 Pose TensorRT engine
 
@@ -410,16 +441,18 @@ IDLE=0, FOLLOW=1, APPROACH=2, HOLD=3, ACTION=4
 
 ## Jetson 软件回归与硬件边界
 
-Jetson 已完成工作区全量编译和 9 个 rostest 入口的串行全量回归：`catkin_test_results` 为
-18 tests、0 errors、0 failures。新增 ReID 回归使用 mock backend，覆盖默认关闭的第一阶段兼容行为、
+Jetson 已完成工作区全量编译和 10 个 rostest 入口的串行全量回归：`catkin_test_results` 为
+20 tests、0 errors、0 failures。ReID 回归覆盖默认关闭的第一阶段兼容行为、
 协议重放/乱序、epoch/session/revision 与 gallery/model 变化、缓存源帧、阈值/margin、三帧确认、
-REIDENTIFYING 全局停车、旧 candidate 屏障、重关联后新定位恢复，以及 backend/search timeout。
-一次 ACTION 集成用例曾瞬态失败，但当次行为保持 fail-closed；随后该用例 standalone 重跑和完整
-全量重跑均通过。该记录说明最终软件回归结果，不应被解释为真实 ReID 或物理动作验收。
+完整 Header（含 forged seq）、候选上限、observe-only、模型 SHA、REIDENTIFYING 全局停车、旧 candidate
+屏障、重关联后新定位恢复，以及 backend/search timeout。真实固定哈希 ONNX 另在 Jetson 上完成加载、
+有限 512 维单位向量和 CPU 延迟冒烟。该记录说明软件与模型运行时验收结果，不应被解释为真人身份
+精度或物理动作验收。
 
-第一阶段相机、Pose engine、ByteTrack、手势时序和授权门控已经通过真实相机观察；第二阶段通过的是
-协议与安全状态机。仓库仍使用 constant range 测试距离，且没有真实 Go2 底盘适配器、机器人侧
-watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地逐项完成，不能用 18 个软件测试替代。
+第一阶段相机、Pose engine、ByteTrack、手势时序和授权门控已经通过真实相机观察；第二阶段已完成
+协议、后端和模型运行时，但真人同人/异人、相似衣服、遮挡和光照数据尚未标定。仓库仍使用 constant
+range 测试距离，且没有真实 Go2 底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项
+必须在受控场地逐项完成，不能用 20 个软件测试替代。
 
 ## 协议迁移与当前限制
 
@@ -442,9 +475,9 @@ TF 只用于显示和调试：localizer 发布 `base_link → visual_candidate`�
 显式 start 只使用“当前手势会话授权的视觉目标”，并不证明人的真实身份。0.7 s 运动目标超时不会
 改变 session_id；同一 opaque ByteTrack ID 在 2 s 内恢复时可继续原会话。超过 2 s 会话释放后，
 必须通过新手势产生新 session_id。目标会话与任务层都会拒绝异常位置跳变，但遮挡、目标交叉时的
-框匹配连续性仍不等于真实身份 ReID。第二阶段只定义并验证了如何安全消费外部身份提案；在真实
-OSNet backend、模型、gallery 和现场精度测试完成前仍不提供身份保证。`session_id` 和 `task_id`
-都只用于各自权威进程内的防串线，不应当作永久身份或跨重启数据库主键。
+框匹配连续性仍不等于真实身份 ReID。第二阶段的 OSNet backend 只能比较当前会话 gallery 与候选的
+外观相似度；在现场阈值、误接受率和多人遮挡测试完成前仍不提供身份保证。`session_id` 和 `task_id`
+都只用于各自权威进程内的防串线，不应当作永久身份、账号或跨重启数据库主键。
 
 ## ACTION 执行器与一次性语义
 

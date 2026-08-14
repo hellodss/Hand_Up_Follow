@@ -1,0 +1,22 @@
+<launch>
+  <!-- The test process constructs ReidBackendNode with an injected,
+       deterministic extractor.  No model, GPU, controller or robot node is
+       started. -->
+  <test test-name="reid_backend" pkg="go2_follow"
+        type="reid_backend_test.py" time-limit="75">
+    <param name="backend" value="opencv_dnn"/>
+    <param name="observe_only" value="false"/>
+    <!-- Test-only timing: remove enrollment rate limiting and leave enough
+         budget for a loaded Jetson without weakening production defaults. -->
+    <param name="gallery_min_samples" value="2"/>
+    <param name="enrollment_min_interval" value="0.0"/>
+    <param name="session_timeout" value="2.0"/>
+    <param name="input_timeout" value="2.0"/>
+    <param name="pending_cache_timeout" value="2.0"/>
+
+    <remap from="camera/image_raw" to="/reid_backend_test/image"/>
+    <remap from="yolo/tracking" to="/reid_backend_test/detections"/>
+    <remap from="follow/target_session" to="/reid_backend_test/session"/>
+    <remap from="follow/reid_result" to="/reid_backend_test/result"/>
+  </test>
+</launch>

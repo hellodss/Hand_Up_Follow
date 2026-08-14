@@ -7,15 +7,15 @@
     <param name="action_backend" value="dry_run"/>
     <param name="action_enabled_on_start" value="true"/>
     <rosparam param="action_allowed_actions">[hello]</rosparam>
-    <param name="action_dry_run_duration" value="0.25"/>
-    <param name="action_safety_state_timeout" value="0.40"/>
+    <param name="action_dry_run_duration" value="0.60"/>
+    <param name="action_safety_state_timeout" value="0.30"/>
     <param name="action_cmd_vel_timeout" value="0.40"/>
     <param name="action_require_zero_velocity" value="true"/>
     <param name="action_require_armed" value="true"/>
     <param name="action_journal_path" value="$(arg journal_path)"/>
     <param name="action_executor_rate" value="100.0"/>
     <param name="action_status_rate" value="50.0"/>
-    <param name="action_task_state_timeout" value="0.50"/>
+    <param name="action_task_state_timeout" value="0.90"/>
     <param name="action_start_guard_time" value="0.05"/>
     <param name="action_zero_guard_time" value="0.05"/>
     <param name="action_zero_velocity_threshold" value="0.01"/>

@@ -100,6 +100,7 @@ class TaskManager:
         self.terminal_until_mono = None
         self.approach_started_mono = None
         self.acquire_since_mono = None
+        self.hold_confirm_since_mono = None
         # A randomized process epoch makes a delayed request from a previous
         # task-manager process extremely unlikely to collide after restart.
         self.task_sequence = secrets.randbelow(4294967295)
@@ -453,6 +454,7 @@ class TaskManager:
         self.saw_post_start_visual = False
         self.acquire_since_mono = None
         self.approach_started_mono = None
+        self.hold_confirm_since_mono = None
         self.selected = None
         self.selected_received_mono = None
 
@@ -471,6 +473,12 @@ class TaskManager:
         self.detail = detail
         if new_state == TaskState.STATE_APPROACHING:
             self.approach_started_mono = now_mono
+        if new_state == TaskState.STATE_HOLDING:
+            # Confirmation starts only after behavior has acknowledged this
+            # exact task revision with a fresh HOLD selection.
+            self.hold_confirm_since_mono = None
+        elif old_state == TaskState.STATE_HOLDING:
+            self.hold_confirm_since_mono = None
         if new_state in self.TERMINAL_STATES:
             self.task_finished_mono = now_mono
             self.terminal_until_mono = now_mono + self.terminal_hold
@@ -545,11 +553,28 @@ class TaskManager:
                 self.transition_locked(
                     TaskState.STATE_HOLDING, "target_reached", now_ros, now_mono)
             elif self.state == TaskState.STATE_HOLDING:
-                if not selected_hold:
+                # transition_locked() advances the task revision.  TaskState
+                # and TaskTarget are published on separate ROS topics, so the
+                # behavior manager deliberately emits a short fail-closed
+                # IDLE window while it waits for the matching revision pair.
+                # Do not interpret that transport window as the target leaving
+                # the hold region.  Only a fresh, revision-matched selection
+                # may move HOLDING back to APPROACHING or confirm ACTION.
+                if not selected_current:
+                    self.hold_confirm_since_mono = None
+                    if now_mono - self.state_since_mono >= self.selected_heartbeat_timeout:
+                        self.transition_locked(
+                            TaskState.STATE_FAILED, "selected_target_timeout",
+                            now_ros, now_mono)
+                elif not selected_hold:
+                    self.hold_confirm_since_mono = None
                     self.transition_locked(
                         TaskState.STATE_APPROACHING, "target_left_hold_region",
                         now_ros, now_mono)
-                elif now_mono - self.state_since_mono >= self.hold_confirm_time:
+                elif self.hold_confirm_since_mono is None:
+                    self.hold_confirm_since_mono = now_mono
+                elif (now_mono - self.hold_confirm_since_mono
+                      >= self.hold_confirm_time):
                     self.transition_locked(
                         TaskState.STATE_ACTION, "hold_confirmed", now_ros, now_mono)
             return

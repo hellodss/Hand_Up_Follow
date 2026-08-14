@@ -16,6 +16,13 @@
   <arg name="use_target_lock" default="true"/>
   <arg name="use_reid" default="false"/>
   <arg name="reid_auto_relink" default="false"/>
+  <arg name="use_reid_backend" default="$(arg use_reid)"/>
+  <arg name="reid_backend" default="opencv_dnn"/>
+  <arg name="reid_observe_only" default="true"/>
+  <arg name="reid_model_path"
+       default="$(find go2_follow)/models/reid/osnet_x0_25_msmt17_n1_256x128_opset12.onnx"/>
+  <arg name="reid_model_sha256"
+       default="f667c7c3ecca106f3b093699e97ed43ed87a16a216464880bb6468cdf85bede7"/>
   <arg name="use_debug" default="true"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
   <!-- true starts the safe available=false simulator while UWB hardware is absent. -->
@@ -43,6 +50,11 @@
     <arg name="use_target_lock" value="$(arg use_target_lock)"/>
     <arg name="use_reid" value="$(arg use_reid)"/>
     <arg name="reid_auto_relink" value="$(arg reid_auto_relink)"/>
+    <arg name="use_reid_backend" value="$(arg use_reid_backend)"/>
+    <arg name="reid_backend" value="$(arg reid_backend)"/>
+    <arg name="reid_observe_only" value="$(arg reid_observe_only)"/>
+    <arg name="reid_model_path" value="$(arg reid_model_path)"/>
+    <arg name="reid_model_sha256" value="$(arg reid_model_sha256)"/>
     <arg name="use_debug" value="$(arg use_debug)"/>
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
     <arg name="use_owner_target" value="true"/>

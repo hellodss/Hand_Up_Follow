@@ -40,6 +40,7 @@ class ReidReacquisitionHarness:
             "session", "observation", "candidate", "visual", "selected",
             "command", "velocity", "armed", "uwb_selected")}
         self.last_stamp = rospy.Time(0)
+        self.frame_sequence = 0
 
         self.tracking_pub = rospy.Publisher(
             "/yolo/tracking", DetectionArray, queue_size=30)
@@ -243,6 +244,13 @@ class ReidReacquisitionHarness:
     def publish_frame(self, detections, stamp=None, frame_id=None,
                       publish_range=True):
         header = Header()
+        # rospy assigns Header.seq from each publisher's own counter during
+        # serialization.  Image and DetectionArray are emitted in lockstep;
+        # mirror that counter in the retained source Header so exact ACK and
+        # forged-seq assertions compare against the actual wire identity.
+        with self.lock:
+            self.frame_sequence += 1
+            header.seq = self.frame_sequence
         header.stamp = stamp if stamp is not None else self.fresh_stamp()
         header.frame_id = self.CAMERA_FRAME if frame_id is None else frame_id
         if publish_range:
@@ -315,7 +323,8 @@ class ReidReacquisitionHarness:
         return self.wait_event(
             "session",
             lambda message: (
-                message.detection_header.frame_id == header.frame_id
+                message.detection_header.seq == header.seq
+                and message.detection_header.frame_id == header.frame_id
                 and message.detection_header.stamp == header.stamp),
             timeout, "manager did not accept source detection header", after)
 
@@ -691,6 +700,40 @@ class ReidReacquisitionHarness:
             "wrong revision",
             [self.detection(new_id), self.detection(decoy_id, center_x=250.0)],
             candidates_good, session_revision=searching.revision + 1)
+
+        # The manager has cached this exact detection Header.  A ReID backend
+        # must not be able to borrow that cache entry by keeping its stamp and
+        # frame while changing only Header.seq.
+        source_at = time.monotonic()
+        cached_header = self.publish_frame(
+            [self.detection(new_id),
+             self.detection(decoy_id, center_x=250.0)])
+        _, cached_session = self.wait_detection_header(
+            cached_header, source_at)
+        self.require(
+            cached_session is not None
+            and cached_session.detection_header == cached_header,
+            "manager did not acknowledge the exact cached Header")
+        forged_header = copy.deepcopy(cached_header)
+        forged_header.seq += 1
+        forged_frames = cached_session.reid_candidate_frames
+        forged_at = time.monotonic()
+        self.publish_reid(
+            cached_session, forged_header, candidates=candidates_good,
+            reid_epoch=701, gallery_revision=11,
+            model="rostest-reid-v1", enrolled_tracker_id=old_id)
+        rospy.sleep(0.035)
+        forged_snapshot = self.latest("session")
+        self.require(
+            forged_snapshot is not None
+            and forged_snapshot.state == TargetSession.STATE_REIDENTIFYING
+            and forged_snapshot.tracker_id == old_id
+            and forged_snapshot.reid_candidate_frames == forged_frames,
+            "forged detection Header.seq advanced ReID confirmation")
+        self.require_no_relink(
+            ready.session_id, old_id, forged_at,
+            "forged detection Header.seq")
+        self.heartbeat(searching, [], [], enrolled_tracker_id=old_id)
 
         # Wrong-frame, stale, and future arrays never enter the accepted-frame
         # cache and therefore cannot be identity evidence.

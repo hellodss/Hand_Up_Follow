@@ -59,6 +59,32 @@ reid_candidate_gap_timeout: 0.30
 reid_detection_cache_timeout: 1.00
 reid_detection_cache_size: 128
 reid_max_result_detection_skew: 0.50
+# Real backend defaults. The launch does not start it unless use_reid=true.
+# observe_only publishes similarity proposals as ineligible evidence; the
+# session manager also keeps reid_auto_relink=false by default.
+observe_only: true
+session_timeout: 0.50
+input_timeout: 0.50
+sync_queue_size: 12
+pending_cache_size: 48
+pending_cache_timeout: 1.00
+min_detection_confidence: 0.40
+min_enrollment_quality: 0.55
+min_candidate_quality: 0.30
+min_visible_fraction: 0.70
+min_crop_width: 24
+min_crop_height: 48
+min_crop_area_ratio: 0.003
+quality_reference_area_ratio: 0.03
+min_aspect_ratio: 0.80
+max_aspect_ratio: 6.00
+min_laplacian_variance: 0.0
+quality_blur_reference: 0.0
+gallery_min_samples: 8
+gallery_max_samples: 16
+enrollment_min_interval: 0.45
+embedding_dim: 512
+max_candidates_per_frame: 4
 lost_velocity_decay: 0.85
 lost_max_vx: 0.10
 lost_max_wz: 0.30

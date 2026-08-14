@@ -274,6 +274,30 @@ class ActionExecutorHarness:
         self.require(estopped.emergency_stop,
                      "action status must expose active emergency stop")
 
+        # A controller/heartbeat producer can disappear without publishing a
+        # final disarm message.  Stop both safety and velocity heartbeats while
+        # a deliberately longer dry-run is active; the executor must cancel on
+        # freshness timeout before the backend reports success.
+        self.set_safety(True, False)
+        rospy.sleep(0.08)
+        self.enter_action(701, 60)
+        self.wait_status(701, ActionStatus.STATE_RUNNING, timeout=1.0)
+        self.heartbeat.shutdown()
+        self.wait_until(
+            lambda: self.completion_count(701) == 1, 1.5,
+            "stale safety heartbeat did not cancel running ACTION")
+        stale_safety_calls = self.completion_for(701)
+        self.require(
+            not stale_safety_calls[0][3]
+            and stale_safety_calls[0][1] == 61
+            and "safety_state_stale" in stale_safety_calls[0][4],
+            "stale safety cancellation must fail the exact ACTION revision: %s"
+            % (stale_safety_calls,))
+        stale_safety = self.wait_status(
+            701, (ActionStatus.STATE_CANCELLED, ActionStatus.STATE_FAILED))
+        self.require(stale_safety.dispatch_count == 1,
+                     "stale heartbeat cancellation must not redispatch")
+
 
 class ActionExecutorTestCase(unittest.TestCase):
     def test_action_executor(self):

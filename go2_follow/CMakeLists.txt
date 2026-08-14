@@ -4,6 +4,7 @@ project(go2_follow)
 find_package(catkin REQUIRED COMPONENTS
   cv_bridge
   geometry_msgs
+  message_filters
   message_generation
   rospy
   sensor_msgs
@@ -42,6 +43,7 @@ generate_messages(DEPENDENCIES geometry_msgs std_msgs)
 catkin_package(CATKIN_DEPENDS
   cv_bridge
   geometry_msgs
+  message_filters
   message_runtime
   rospy
   sensor_msgs
@@ -58,6 +60,7 @@ catkin_install_python(PROGRAMS
   scripts/follow_status_node.py
   scripts/behavior_manager_node.py
   scripts/range_sensor_node.py
+  scripts/reid_backend_node.py
   scripts/target_localization_node.py
   scripts/target_session_manager_node.py
   scripts/target_tracker_node.py
@@ -67,7 +70,7 @@ catkin_install_python(PROGRAMS
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
-install(DIRECTORY launch config
+install(DIRECTORY launch config models
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
 
@@ -82,4 +85,5 @@ if(CATKIN_ENABLE_TESTING)
   add_rostest(test/target_session_gesture.test)
   add_rostest(test/target_lock_pipeline.test)
   add_rostest(test/reid_reacquisition.test)
+  add_rostest(test/reid_backend.test)
 endif()

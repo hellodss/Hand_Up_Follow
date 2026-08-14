@@ -188,7 +188,9 @@ class TargetSessionManager:
                 or self.reid_single_candidate_threshold
                 < self.reid_match_threshold
                 or not 0.0 <= self.reid_margin_threshold <= 2.0
-                or not 0.0 <= self.reid_min_quality <= 1.0):
+                # Quality zero is reserved for explicitly ineligible
+                # observe-only proposals from the backend.
+                or not 0.0 < self.reid_min_quality <= 1.0):
             raise rospy.ROSInitException("invalid ReID acceptance thresholds")
         if (not self.base_frame or not self.detection_frame
                 or not self.authorized_target_frame):
@@ -326,7 +328,12 @@ class TargetSessionManager:
 
     @staticmethod
     def detection_cache_key(header):
-        return (str(header.frame_id), int(header.stamp.to_nsec()))
+        # Full Header identity is part of the ReID evidence contract.  A
+        # result with the same stamp/frame but a forged sequence must not
+        # borrow a cached detection frame.
+        return (
+            int(header.seq), str(header.frame_id),
+            int(header.stamp.to_nsec()))
 
     def prune_detection_cache_locked(self, now_mono):
         while self.reid_detection_cache:
