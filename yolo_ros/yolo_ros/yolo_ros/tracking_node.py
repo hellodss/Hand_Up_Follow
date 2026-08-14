@@ -14,6 +14,9 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
+import math
+import secrets
+
 import rospy
 
 import cv2
@@ -48,6 +51,13 @@ class TrackingNode:
         """
         self.cv_bridge = CvBridge()
         tracker_name = rospy.get_param("~tracker", "bytetrack.yaml")
+        self.frame_rate = float(rospy.get_param("~frame_rate", 30.0))
+        self.sync_slop = float(rospy.get_param("~sync_slop", 0.05))
+        if not math.isfinite(self.frame_rate) or self.frame_rate <= 0.0:
+            raise rospy.ROSInitException("~frame_rate must be finite and positive")
+        if not math.isfinite(self.sync_slop) or self.sync_slop < 0.0:
+            raise rospy.ROSInitException("~sync_slop must be finite and non-negative")
+        self.track_epoch = secrets.token_hex(8)
         self.tracker = self.create_tracker(tracker_name)
         self._pub = rospy.Publisher("tracking", DetectionArray, queue_size=10)
 
@@ -58,10 +68,16 @@ class TrackingNode:
         )
 
         self._synchronizer = message_filters.ApproximateTimeSynchronizer(
-            (self.image_sub, self.detections_sub), 10, 0.5
+            (self.image_sub, self.detections_sub), 10, self.sync_slop
         )
         self._synchronizer.registerCallback(self.detections_cb)
-        rospy.loginfo("[%s] Ready", rospy.get_name())
+        rospy.loginfo(
+            "[%s] Ready (track_epoch=%s, frame_rate=%.2f, sync_slop=%.3f)",
+            rospy.get_name(),
+            self.track_epoch,
+            self.frame_rate,
+            self.sync_slop,
+        )
 
     def create_tracker(self, tracker_yaml: str) -> BaseTrack:
         """
@@ -86,13 +102,10 @@ class TrackingNode:
         tracker_class = TRACKER_MAP[cfg.tracker_type]
 
         try:
-            # Newer Ultralytics releases accept only `args`.
+            tracker = tracker_class(args=cfg, frame_rate=self.frame_rate)
+        except TypeError:
+            # Compatibility with releases whose constructor accepts only `args`.
             tracker = tracker_class(args=cfg)
-        except TypeError as error:
-            # Backward compatibility with releases that still expect `frame_rate`.
-            if "frame_rate" not in str(error):
-                raise
-            tracker = tracker_class(args=cfg, frame_rate=1)
 
         return tracker
 
@@ -107,7 +120,7 @@ class TrackingNode:
         """
 
         tracked_detections_msg = DetectionArray()
-        tracked_detections_msg.header = img_msg.header
+        tracked_detections_msg.header = detections_msg.header
 
         # Convert image
         cv_image = self.cv_bridge.imgmsg_to_cv2(img_msg, desired_encoding="bgr8")
@@ -129,34 +142,54 @@ class TrackingNode:
                 ]
             )
 
-        # Tracking
-        if len(detection_list) > 0:
+        # Advance the tracker on every synchronized frame. Empty updates are
+        # required so its lost-track age follows camera frames rather than only
+        # frames that happen to contain detections.
+        if detection_list:
+            detection_data = np.asarray(detection_list, dtype=np.float32)
+        else:
+            detection_data = np.empty((0, 6), dtype=np.float32)
+        det = Boxes(detection_data, (img_msg.height, img_msg.width))
+        tracks = self.tracker.update(det, cv_image)
 
-            det = Boxes(np.array(detection_list), (img_msg.height, img_msg.width))
-            tracks = self.tracker.update(det, cv_image)
+        if len(tracks) > 0:
 
-            if len(tracks) > 0:
+            for t in tracks:
 
-                for t in tracks:
+                tracked_box = Boxes(t[:-1], (img_msg.height, img_msg.width))
+                detection_index = int(t[-1])
+                if not 0 <= detection_index < len(detections_msg.detections):
+                    rospy.logwarn_throttle(
+                        5.0,
+                        "[%s] Tracker returned invalid detection index %d",
+                        rospy.get_name(),
+                        detection_index,
+                    )
+                    continue
+                tracked_detection: Detection = detections_msg.detections[
+                    detection_index
+                ]
 
-                    tracked_box = Boxes(t[:-1], (img_msg.height, img_msg.width))
-                    tracked_detection: Detection = detections_msg.detections[int(t[-1])]
+                # Get boxes values
+                box = tracked_box.xywh[0]
+                tracked_detection.bbox.center.position.x = float(box[0])
+                tracked_detection.bbox.center.position.y = float(box[1])
+                tracked_detection.bbox.size.x = float(box[2])
+                tracked_detection.bbox.size.y = float(box[3])
 
-                    # Get boxes values
-                    box = tracked_box.xywh[0]
-                    tracked_detection.bbox.center.position.x = float(box[0])
-                    tracked_detection.bbox.center.position.y = float(box[1])
-                    tracked_detection.bbox.size.x = float(box[2])
-                    tracked_detection.bbox.size.y = float(box[3])
+                # Track IDs are opaque and scoped to this process epoch. A
+                # native ID reused after a tracker restart cannot alias an old
+                # downstream lock.
+                track_id = ""
+                if tracked_box.is_track:
+                    track_id = "{}:{}".format(
+                        self.track_epoch, int(tracked_box.id)
+                    )
+                tracked_detection.id = track_id
 
-                    # Get track ID
-                    track_id = ""
-                    if tracked_box.is_track:
-                        track_id = str(int(tracked_box.id))
-                    tracked_detection.id = track_id
-
-                    # Append msg
-                    tracked_detections_msg.detections.append(tracked_detection)
+                # Reuse the input detection so class, mask and keypoints remain
+                # attached to the tracked result.
+                tracked_detections_msg.detections.append(tracked_detection)
 
         # Publish detections
         self._pub.publish(tracked_detections_msg)

@@ -14,6 +14,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
+import math
 from typing import List, Dict
 from cv_bridge import CvBridge
 import rospy
@@ -60,7 +61,9 @@ class YoloNode:
         self.fuse_model = rospy.get_param("~fuse_model", False)
         self.yolo_encoding = rospy.get_param("~yolo_encoding", "bgr8")
         self.enable = rospy.get_param("~enable", True)
-        self.threshold = rospy.get_param("~threshold", 0.5)
+        self.threshold = float(rospy.get_param("~threshold", 0.5))
+        self.keypoint_threshold = float(
+            rospy.get_param("~keypoint_threshold", 0.5))
         self.iou = rospy.get_param("~iou", 0.5)
         self.imgsz_height = rospy.get_param("~imgsz_height", 640)
         self.imgsz_width = rospy.get_param("~imgsz_width", 640)
@@ -69,6 +72,13 @@ class YoloNode:
         self.augment = rospy.get_param("~augment", False)
         self.agnostic_nms = rospy.get_param("~agnostic_nms", False)
         self.retina_masks = rospy.get_param("~retina_masks", False)
+
+        if (not math.isfinite(self.threshold)
+                or not 0.0 <= self.threshold <= 1.0
+                or not math.isfinite(self.keypoint_threshold)
+                or not 0.0 <= self.keypoint_threshold <= 1.0):
+            raise rospy.ROSInitException(
+                "threshold and keypoint_threshold must be finite values in [0,1]")
 
         if self.model_type not in self.type_to_model:
             raise ValueError(
@@ -281,7 +291,7 @@ class YoloNode:
 
             for kp_id, (p, conf) in enumerate(zip(points.xy[0], points.conf[0])):
 
-                if conf >= self.threshold:
+                if conf >= self.keypoint_threshold:
                     msg = KeyPoint2D()
 
                     msg.id = kp_id + 1

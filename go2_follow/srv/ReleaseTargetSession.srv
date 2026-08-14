@@ -1,0 +1,6 @@
+uint32 session_id
+string reason
+---
+bool success
+uint32 revision
+string message

@@ -10,6 +10,42 @@ owner_target_frame: owner_target
 visual_target_frame: visual_target
 task_state_required: true
 
+# Pose + ByteTrack target session used to authorize a visual approach target.
+target_class: person
+min_conf: 0.7
+tracking_min_conf: 0.15
+min_box_height: 24.0
+min_box_height_fraction: 0.05
+camera_horizontal_fov: 1.0471975512
+publish_tracker_image: true
+roi_norm: [0.33, 0.10, 0.67, 0.80]
+lock_iou_min: 0.25
+target_grace_timeout: 0.25
+target_hard_timeout: 0.70
+target_lock_required: true
+target_session_timeout: 0.50
+camera_frame: usb_cam
+output_topic: follow/visual_candidate
+gesture_min_person_confidence: 0.55
+session_min_tracking_confidence: 0.15
+session_min_motion_confidence: 0.15
+gesture_keypoint_min_score: 0.35
+gesture_raise_margin_ratio: 0.05
+gesture_lock_confirm_time: 0.80
+gesture_unlock_confirm_time: 1.00
+gesture_min_frames: 8
+gesture_gap_timeout: 0.20
+gesture_lock_cooldown: 0.75
+session_target_grace_timeout: 0.25
+session_target_hard_timeout: 2.00
+detection_timeout: 0.50
+future_stamp_tolerance: 0.10
+session_max_bbox_jump_ratio: 1.50
+session_max_target_jump: 0.75
+session_max_position_variance: 4.0
+session_terminal_hold: 1.00
+session_rate: 25.0
+
 # Explicit visual-task gate and lifecycle. The action name is diagnostic metadata;
 # ACTION keeps the base stopped and does not execute a gesture or sound by itself.
 task_rate: 25.0

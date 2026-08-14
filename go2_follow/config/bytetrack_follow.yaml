@@ -1,0 +1,12 @@
+# Project-pinned ByteTrack profile for person following. YOLO keeps detections
+# down to 0.15 so ByteTrack can use its low-confidence recovery stage, while
+# session acquisition separately requires a higher-confidence person/gesture.
+tracker_type: bytetrack
+track_high_thresh: 0.45
+track_low_thresh: 0.15
+new_track_thresh: 0.55
+# Keep the opaque ByteTrack ID alive for roughly two nominal seconds.  The
+# wall-clock session hard timeout remains the authority and releases at 2 s.
+track_buffer: 60
+match_thresh: 0.80
+fuse_score: true

@@ -1,82 +1,236 @@
-# Go2 跟随系统策略化架构
+# Go2 跟随系统架构与第一阶段目标会话
 
-系统使用一条长期主干，通过策略配置选择感知源。当前已实现 `visual_range` 和
-`uwb_primary` 两套策略，共用定位、决策与控制接口。
+系统使用一条长期主干，通过配置选择 <code>visual_range</code> 或
+<code>uwb_primary</code> 策略。第一阶段在两种策略共用的视觉链前增加
+Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。
 
-```mermaid
+> 当前状态（2026-08-14）：**第一阶段软件与 Jetson 感知链验收已完成**。工作区全量编译通过，
+> 8 个 rostest 入口串行通过（`catkin_test_results`：16 tests、0 errors、0 failures）；
+> Pose TensorRT engine 已实际加载，真实相机下 `/yolo/tracking` 与 `/follow/tracker_image` 约 30 Hz，
+> 并观测到 opaque ByteTrack ID、Pose 关键点、手势 `LOCKED` 会话及授权目标。验证期间
+> `armed=false`，决策层可请求转向但实际 `/cmd_vel` 持续为零。
+>
+> 这不代表 Go2 底盘物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
+> 真实底盘前还必须选择并标定测距传感器、完成底盘适配器/硬件 watchdog 和受控场地测试。
+
+## 第一阶段数据流
+
+~~~mermaid
 flowchart LR
-  CAM[usb_cam] --> YOLO[yolo_node]
-  YOLO -->|detections| TRACK[target_tracker]
-  TRACK -->|TargetObservation| LOC[target_localization]
-  RANGE[range adapter] -->|RangeState| LOC
-  LOC -->|uwb_primary task candidate| TASK[task_manager]
-  LOC -->|visual_range direct FOLLOW| BM[behavior_manager]
-  API[start / cancel] --> TASK
-  TASK -->|TaskState + TaskTarget: same task_id/revision| BM[behavior_manager]
-  TASK -->|ACTION edge: task_id + revision + action| ACTION[action_executor]
-  SAFETY[SafetyState + cmd_vel] --> ACTION
-  ACTION -->|CompleteTask: task + safety revisions| TASK
-  ACTION -->|ActionStatus| STATUS
-  UWB[UwbState] --> ADAPTER[uwb_target_adapter]
-  ADAPTER -->|TrackedTarget: owner_target| BM
-  BM -->|SelectedTarget: target + source + mode| DEC[follow_decision]
-  BM -->|arrival feedback| TASK
-  DEC -->|FollowCommand| CTRL[follow_controller]
-  CTRL -->|Twist| BASE[cmd_vel]
-  STATUS[follow_status] --> DIAG[follow/status]
-  BM --> STATUS
-  DEC --> STATUS
-  CTRL --> STATUS
-  LOC --> TF1[base_link → visual_target]
-  BM --> TF2[base_link → selected_target]
-```
+  CAM["usb_cam<br/>/usb_cam/image_raw"] --> POSE["yolo_node<br/>YOLO Pose"]
+  POSE -->|"/yolo/detections<br/>含关键点"| BYTE["tracking_node<br/>ByteTrack"]
+  BYTE -->|"/yolo/tracking<br/>opaque epoch:native_id"| SESSION["target_session_manager<br/>手势与会话权威"]
+  BYTE -->|同一 raw tracking| TRACK["target_tracker<br/>只跟随会话 tracker_id"]
+  SESSION -->|"/follow/target_session"| TRACK
+  TRACK -->|"/follow/target_observation"| LOC["target_localization"]
+  RANGE["RangeState<br/>当前 constant 仅测试"] --> LOC
+  LOC -->|"/follow/visual_candidate<br/>未授权候选"| SESSION
+  SESSION -->|"/follow/visual_target<br/>已授权目标"| BM["behavior_manager"]
+  SESSION -->|已授权目标| TASK["task_manager<br/>uwb_primary 显式任务"]
+  UWB["UwbState"] --> ADAPTER["uwb_target_adapter"]
+  ADAPTER -->|"/follow/owner_target"| BM
+  TASK -->|"TaskState + TaskTarget"| BM
+  BM -->|"/follow/selected_target"| DEC["follow_decision"]
+  DEC -->|"/follow/command"| CTRL["follow_controller"]
+  CTRL -->|"/cmd_vel"| BASE["底盘接口"]
+  LOC -.->|"TF: base_link → visual_candidate"| TF["仅显示/诊断"]
+  SESSION -.->|"TF: base_link → visual_target"| TF
+  BM -.->|"TF: base_link → selected_target"| TF
+~~~
+
+关键授权路径必须保持为：
+
+~~~text
+raw /yolo/tracking
+  → target_session_manager
+  → /follow/target_session
+  → target_tracker
+  → target_localization
+  → /follow/visual_candidate
+  → target_session_manager
+  → /follow/visual_target
+  → behavior_manager
+~~~
+
+<code>/follow/visual_candidate</code> 是内部候选，不能直接接到行为或控制节点。
+会话管理器同时检查 tracker ID、会话 ID、时间戳、frame、置信度、方差和位置跳变后，才重新发布
+<code>/follow/visual_target</code>。ROS 1 本身没有发布者身份认证，因此部署时还必须限制 ROS
+Master/网络访问，避免额外节点绕过会话管理器直接伪造权威话题。
+
+## Pose、ByteTrack 与手势会话
+
+默认配置使用 YOLO Pose 关键点和 ByteTrack。检测阈值为 0.15，关键点阈值独立为 0.35；
+跟踪节点即使遇到空检测帧也会推进 ByteTrack 的 lost age。
+
+会话状态机为：
+
+~~~text
+IDLE → LOCK_PENDING → LOCKED ↔ COASTING
+                         ↓
+                  UNLOCK_PENDING → RELEASED → IDLE
+~~~
+
+| 状态 | 含义 | 是否有视觉运动授权 |
+|---|---|---|
+| <code>IDLE</code> | 等待锁定手势 | 否 |
+| <code>LOCK_PENDING</code> | 同一候选持续做单手手势 | 否 |
+| <code>LOCKED</code> | 已绑定一个 ByteTrack opaque ID | 是 |
+| <code>UNLOCK_PENDING</code> | 已看到双手手势，正在确认解锁 | **否，进入该状态立即撤销运动** |
+| <code>COASTING</code> | 同一 ID 短暂漏检，仍保留会话 | 仅在运动目标源仍新鲜时有限衰减 |
+| <code>RELEASED</code> | 会话已释放，短暂保留诊断状态 | 否 |
+
+锁定要求同一个人只举左手或只举右手，持续至少 **0.8 s 且 8 帧**。双手持续至少
+**1.0 s 且 8 帧**会释放当前会话；锁定后的 0.75 s 冷却期内不接受解锁手势。第一次有效双手帧
+就进入 <code>UNLOCK_PENDING</code>，该状态虽然仍属于会话生命周期的 active 状态，但不在
+<code>MOTION_STATES</code> 中，因此管理器在等待 1.0 s 确认期间立即发布无效视觉目标并停车。
+双手手势中断超过 0.2 s 后可回到 <code>LOCKED</code>。
+
+### 四种标识的职责
+
+- ByteTrack <code>tracker_id</code> 是字符串
+  <code>&lt;随机进程 epoch&gt;:&lt;native_id&gt;</code>。它只在当前 tracking_node
+  进程内有意义，必须按 opaque string 精确比较，不能转整数，也不能跨重启复用。
+- <code>manager_epoch</code> 是 target_session_manager 每次启动随机生成的非零 uint64，
+  用来区分会话权威进程的不同代次。
+- <code>session_id</code> 是每次手势锁定生成的非零 uint32，会被写入
+  TargetObservation/TrackedTarget 的 <code>track_id</code>，也是手工 release 必须提交的当前会话令牌。
+- <code>revision</code> 只在权威会话状态改变时递增；同一状态的心跳保持相同 revision。
+  消费 TargetSession 时必须连同 manager_epoch 和 session_id 判断顺序，不能只比较 revision。
+
+这些标识用于防止 tracker/manager 重启、旧消息和旧会话串线，不代表人的真实身份。
+授权后的 TrackedTarget 没有携带完整会话三元组；它的权威性来自
+target_session_manager 对候选的检查和重新发布。因此下游只应消费
+<code>/follow/visual_target</code>，不能把同 session_id 的任意候选自行视为已授权。
+
+### 三个容易混淆的时间窗口
+
+| 时间 | 所属层 | 实际语义 |
+|---|---|---|
+| **0.25 s** | tracker/session grace | 短漏检后进入 COASTING，可使用最后一次方位做受限、衰减输出 |
+| **0.70 s** | tracker/localizer/selected target | 运动目标源硬超时；输出 NONE/无效目标，行为层停车，但会话仍为同一 ID 保留 |
+| **2.00 s** | session hard retention | 同一 opaque ByteTrack ID 一直未恢复则 RELEASED；之后必须重新做手势锁定 |
+
+ByteTrack 的 <code>track_buffer=60</code> 按标称 30 FPS 约为 2 s，和会话的 2 s
+墙钟硬超时配合。若目标短暂离开视野后 ByteTrack 仍恢复为**同一个 opaque ID**，会话可从
+COASTING 回到 LOCKED，不需要再次举手；如果 ByteTrack 分配了新 ID，则不会静默换人。
+超过 2 s 后，无论旧 ID 是否又出现，都必须重新完成 0.8 s 单手锁定。
+
+ByteTrack 是基于运动与框匹配的多目标跟踪器，**不是 ReID，也不证明真实身份**。人员交叉、
+长遮挡或外观相似时仍可能发生 ID switch。epoch 前缀只能防止 tracking_node 重启后的数值 ID
+碰撞，不能解决身份识别问题。
 
 ## Launch 结构
 
-```text
+~~~text
 visual_range_follow.launch
 ├── usb_cam_node
 ├── yolo_bringup/yolo.launch
+│   ├── yolo_node（YOLO Pose）
+│   ├── tracking_node（ByteTrack）
+│   └── debug_node（按配置启用）
 └── follow.launch
+    ├── target_session_manager_node（required）
     ├── range_sensor_node
-    ├── target_tracker_node
-    ├── target_localization_node
+    ├── target_tracker_node（target_lock_required=true）
+    ├── target_localization_node（输出 visual_candidate）
     └── follow_core.launch
-        ├── task_manager_node（按配置启用）
+        ├── task_manager_node（uwb_primary 按配置启用）
         ├── action_executor_node（按配置启用）
         ├── behavior_manager_node
         ├── follow_decision_node
         ├── follow_controller_node
         └── follow_status_node
-```
+~~~
 
-完整入口：
+生产相机入口默认 <code>use_tracking:=true use_target_lock:=true</code>。低层
+<code>follow.launch</code> 为兼容逻辑测试仍默认关闭 target lock，不能把该默认值当作真机部署建议。
+<code>follow_with_vision.launch</code> 是旧命令兼容别名。
 
-```bash
+视觉主导入口：
+
+~~~bash
 source /home/sfnj/follow_ws/devel/setup.bash
 roslaunch go2_follow visual_range_follow.launch
-```
-
-`follow.launch` 是逻辑链入口；`follow_with_vision.launch` 是旧命令兼容别名。
+~~~
 
 UWB 主导入口：
 
-```bash
+~~~bash
+source /home/sfnj/follow_ws/devel/setup.bash
 roslaunch go2_follow uwb_primary_follow.launch
-```
+~~~
 
-该入口在上述共用感知与控制链之外启动 `task_manager_node`、`action_executor_node` 和 UWB adapter；
-`visual_range_follow.launch` 不启动任务管理器，因此普通纯视觉 FOLLOW 行为保持不变。
+UWB 入口还会启动 task_manager、dry_run action_executor 和 UWB adapter。没有 UWB 硬件时默认
+是 <code>available=false</code> 占位节点；真实 UWB 发布 <code>/uwb/state</code> 时传入
+<code>use_uwb_placeholder:=false</code>。dry_run 只验证任务握手，不会播放声音或执行 Go2 姿态。
 
-UWB 入口默认传入 `use_action_executor:=true action_backend:=dry_run`。纯视觉、逻辑测试入口默认
-`use_action_executor:=false`。执行器在 `follow_core.launch` 中是 required 节点；显式启用后若它
-退出，roslaunch 会关闭同组系统，避免任务停留在无法确认的 ACTION。
+### Jetson 上生成 Pose TensorRT engine
 
-没有硬件时默认启动 `available=false` 占位节点。真实 UWB 发布 `/uwb/state` 时使用
-`use_uwb_placeholder:=false`。
+TensorRT engine 与 Jetson 的架构、TensorRT/CUDA 版本和导出环境耦合，必须在目标 Jetson 上生成，
+不要在笔记本生成 engine 后直接复制。先把 <code>yolov8n-pose.pt</code> 放到 Jetson，然后执行：
+
+~~~bash
+mkdir -p /home/sfnj/follow_ws/src/yolo_ros/models
+cd /home/sfnj/follow_ws/src/yolo_ros/models
+yolo export model=yolov8n-pose.pt format=engine imgsz=320,416 device=0 half=True
+~~~
+
+三个生产入口的默认模型路径均为：
+
+~~~text
+/home/sfnj/follow_ws/src/yolo_ros/models/yolov8n-pose.engine
+~~~
+
+默认 launch 的网络输入是 height=320、width=416；重新导出不同尺寸时必须同步修改
+<code>inference_height</code> 和 <code>inference_width</code>。本次 Jetson 生成的 engine 已完成加载、
+推理和真实相机验证，SHA256 为
+<code>91a81ec929877ee2b31d462f26de0b6abc151daa8a0ab905b0a6876adb2d5acd</code>；重新导出后必须
+重新执行这些验证，不能沿用本次结论。
+
+### 观察与人工操作
+
+~~~bash
+# 会话状态、opaque tracker ID、manager epoch、session ID 和 revision
+rostopic echo /follow/target_session
+
+# 候选、授权目标、最终行为目标
+rostopic echo /follow/visual_candidate
+rostopic echo /follow/visual_target
+rostopic echo /follow/selected_target
+
+# 处理后的跟踪画面
+rqt_image_view /follow/tracker_image
+
+# 三层 TF（只用于显示/诊断）
+rosrun tf tf_echo base_link visual_candidate
+rosrun tf tf_echo base_link visual_target
+rosrun tf tf_echo base_link selected_target
+~~~
+
+人工 release 必须先从 <code>/follow/target_session</code> 读取当前非零 session_id，再精确提交：
+
+~~~bash
+rosservice call /follow/target/release \
+  "{session_id: 123456, reason: 'operator_release'}"
+~~~
+
+把示例 123456 替换为当前值；0、旧 ID 或不匹配 ID 会被拒绝。目标会话不会自动解锁底盘。
+控制器的 armed 与手势会话正交，默认 <code>armed_on_start: false</code>：
+
+~~~bash
+rosservice call /follow/set_armed "data: true"
+rosservice call /follow/set_armed "data: false"
+~~~
+
+只有在传感器、目标方向、急停和底盘接口均已人工确认后才能 armed。当前
+<code>range_source: constant</code>、<code>constant_range: 1.2</code> 只是无 UWB/深度传感器时的
+链路测试数据，不是真实深度估计，**不得作为真机跟随的测距源**。
 
 ## 接口和行为
 
+- `TargetSession`：会话权威心跳，携带 manager_epoch、session_id、revision、opaque tracker ID、
+  手势和 LOCKED/COASTING/RELEASED 等状态。
+- `ReleaseTargetSession`：按当前非零 session_id 人工释放目标；错误或旧 ID 不影响当前会话。
 - `TargetObservation`：tracker 输出方位、置信度及 TRACKED/COASTING/NONE。
 - `RangeState`：UWB、深度相机、雷达或测试常量提供距离。
 - `TrackedTarget`：同一消息包含 `pose/state/source/valid/confidence/variance`。
@@ -90,17 +244,22 @@ UWB 入口默认传入 `use_action_executor:=true action_backend:=dry_run`。纯
 原先 pose、valid、observation 分别回调，可能拼接不同时刻的数据。现在定位与策略输出均为
 原子消息，决策节点只有一个输入。
 
-`visual_range` 中相机决定身份和方位，测距源提供距离，定位节点计算
+`visual_range` 中 Pose + ByteTrack + 手势会话选择被跟踪框并提供方位，测距源提供距离，定位节点计算
 `x=d*cos(bearing)`、`y=d*sin(bearing)`。有效目标始终属于持续 `FOLLOW`；进入距离死区时
-速度自然变为零，但不会被误标为一次性 `APPROACH` 任务。目标丢失后进入 `IDLE`。
+速度自然变为零，但不会被误标为一次性 `APPROACH` 任务。定位结果先发布为
+`/follow/visual_candidate`，只有会话管理器授权后才成为 `/follow/visual_target`。运动目标源超过
+0.7 s 没有有效更新后行为进入 `IDLE`，即使会话仍在 2 s 的 ID 保留窗口内也不会继续移动。
 
-短暂漏检仍使用受限并衰减的 COASTING；确认丢失或超时立即停车。
+0.25 s 内的短暂漏检仍使用受限并衰减的 COASTING；0.7 s 运动目标超时立即停车。
 
-`uwb_primary` 将 UWB 的距离和方向转换为 `/follow/owner_target`。没有显式 start 时，视觉候选
+`uwb_primary` 将 UWB 的距离和方向转换为 `/follow/owner_target`。没有显式 start 时，已通过
+手势会话授权的视觉目标仍
 不能抢占控制，系统只选择 owner target 做 FOLLOW；owner 也无效时进入 IDLE。`visual_range`
-策略仍将视觉作为普通 FOLLOW 目标，不受任务门控影响。
+策略将会话授权后的视觉目标作为普通 FOLLOW 目标，不受显式 task 门控影响，但始终受 target
+session 门控。
 
-显式 start 后，`task_manager_node` 为任务分配非零 `task_id`。稳定视觉候选被封装为
+显式 start 后，`task_manager_node` 为任务分配非零 `task_id`。稳定且已由 target session 授权的
+视觉目标被封装为
 `TaskTarget`，并与 `TaskState` 使用相同 `task_id + revision` 发布。`behavior_manager_node` 只有在任务处于
 活动态、状态与目标均新鲜且任务 ID、revision、track ID 全部一致时，才允许视觉目标进入 APPROACH；
 来自旧任务或旧状态的延迟消息不能重新打开门控。start 必须绑定调用当时已有的新鲜 TRACKED 候选；NONE、COASTING 或陈旧候选
@@ -192,26 +351,32 @@ IDLE=0, FOLLOW=1, APPROACH=2, HOLD=3, ACTION=4
 `no_valid_target`、`hold` 和 `action`。`mode_name`、`selected_source_name` 与
 `task_state_name` 提供可直接阅读的状态名称。
 
-功能在短期分支开发，先同步至 Jetson 编译和运行测试，通过后才提交并推送 GitHub，最后合并回 `main`。
+功能在短期分支开发。第一阶段的相机、Pose engine、ByteTrack、手势时序、授权门控与 ROS 停车测试
+已经通过；经用户界面验收后再提交并推送 GitHub，最后合并回 `main`。真实测距、Go2 底盘接口和
+物理停车距离属于后续硬件阶段，不能用本次软件验收替代。
 
 ## 协议迁移与当前限制
 
-上一阶段新增 `TaskState`、`TaskTarget` 与任务服务；本阶段新增 `SafetyState`、`ActionStatus`，
-并给 `CompleteTask` 请求加入 task revision 与 SafetyState revision。相应 ROS 类型的 MD5 已改变。部署时
+现有任务/动作层包含 `TaskState`、`TaskTarget`、`SafetyState`、`ActionStatus` 和任务服务；
+第一阶段目标会话又新增 `TargetSession` 与 `ReleaseTargetSession`，并修改跟踪、定位和 launch 接线。
+部署时
 必须停止全部旧节点、清理并重新编译整个工作区，同时升级所有外部生产者、消费者和服务客户端。
 旧的 Trigger 客户端不能调用自定义服务，使用旧 `FollowStatus` 或旧任务目标类型的 rosbag 也不能
 直接回放。`uwb_primary` 要求新鲜的任务状态心跳；没有该话题时会进入 IDLE，而不会让视觉抢占或
 在不确定任务状态下继续移动。这是新的安全语义。尤其禁止让绕过 ROS MD5 校验的旧桥接继续发送
 模式数字或无 task_id 的视觉目标。
 
-TF 只用于显示和调试。目标失效后，TF 缓存仍可能短暂查到旧的 `selected_target`，控制逻辑必须
-以 `/follow/selected_target` 的时间戳、`valid` 和 `mode` 为准，不能仅凭 TF 驱动机器人。
+TF 只用于显示和调试：localizer 发布 `base_link → visual_candidate`，target session manager
+只在候选已授权时发布 `base_link → visual_target`，behavior manager 在选中目标时发布
+`base_link → selected_target`。目标失效后，TF buffer 仍可能在缓存期内返回旧变换，而且 TF
+没有 valid、session state、mode 或 armed 语义。控制逻辑必须以当前的 `/follow/visual_target`、
+`/follow/selected_target`、`/follow/target_session` 和 `SafetyState` 为准；**旧 TF 不能作为运动授权**。
 
-显式 start 只授权“本次 tracker 锁代次中的视觉候选”，并不证明人的真实身份。`track_id` 会在
-tracker 硬丢失/重新锁定时改变，任务还会拒绝异常位置跳变；但遮挡、目标交叉时的 IoU 连续性仍不
-等于 ReID。硬丢失后终止任务可避免在同一 `task_id` 下静默切换到另一个人，但需要身份保证时仍应
-接入独立身份模块。`task_id` 用于进程内防止跨任务串线，不应
-当作永久身份或跨重启数据库主键。
+显式 start 只使用“当前手势会话授权的视觉目标”，并不证明人的真实身份。0.7 s 运动目标超时不会
+改变 session_id；同一 opaque ByteTrack ID 在 2 s 内恢复时可继续原会话。超过 2 s 会话释放后，
+必须通过新手势产生新 session_id。目标会话与任务层都会拒绝异常位置跳变，但遮挡、目标交叉时的
+框匹配连续性仍不等于 ReID。需要身份保证时仍应接入独立身份模块。`session_id` 和 `task_id`
+都只用于各自权威进程内的防串线，不应当作永久身份或跨重启数据库主键。
 
 ## ACTION 执行器与一次性语义
 

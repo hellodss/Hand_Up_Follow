@@ -22,6 +22,7 @@ add_message_files(FILES
   SelectedTarget.msg
   TaskState.msg
   TaskTarget.msg
+  TargetSession.msg
   TargetObservation.msg
   TrackedTarget.msg
   UwbState.msg
@@ -30,6 +31,7 @@ add_message_files(FILES
 add_service_files(FILES
   CancelTask.srv
   CompleteTask.srv
+  ReleaseTargetSession.srv
   StartTask.srv
 )
 
@@ -55,6 +57,7 @@ catkin_install_python(PROGRAMS
   scripts/behavior_manager_node.py
   scripts/range_sensor_node.py
   scripts/target_localization_node.py
+  scripts/target_session_manager_node.py
   scripts/target_tracker_node.py
   scripts/task_manager_node.py
   scripts/uwb_node.py
@@ -74,4 +77,6 @@ if(CATKIN_ENABLE_TESTING)
   add_rostest(test/action_executor.test)
   add_rostest(test/controller_safety_race.test)
   add_rostest(test/action_task_integration.test)
+  add_rostest(test/target_session_gesture.test)
+  add_rostest(test/target_lock_pipeline.test)
 endif()
