@@ -471,6 +471,110 @@ REIDENTIFYING 全局停车、旧 candidate
 且没有真实物理底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
 逐项完成，不能用 20 个软件测试替代。
 
+## 项目未来计划
+
+整体方向可行，但依赖顺序需要稍作调整：UWB 驱动可以独立并行开发；局部路径规划不能先于
+`odom`、传感器外参和障碍物感知落地。当前 `follow_decision` 只是根据目标距离误差与方位误差计算
+`vx/wz` 的直接 P 控制，并没有生成路径、维护代价地图或判断碰撞。计划中的“替换 P 控制”应理解为
+新增可配置的局部规划后端，而不是删除现有安全控制链。
+
+### 1. 添加 UWB 驱动与标准适配层
+
+UWB 厂商协议、串口/CAN/USB 通信和设备重连应放在独立硬件驱动包中；核心框架只消费归一化后的
+测量，避免与某一型号绑定。标准数据至少应包含真实采样时间戳、传感器 frame、tag/owner 标识、
+距离与方位、质量或方差、状态、序号和超时信息，并对 NaN、越界、乱序、旧数据和断流 fail-closed。
+
+- 仅提供单一距离的 UWB 不能独立确定目标二维方向，应作为 `RangeState` 输入，与视觉方位配合。
+- 支持 AoA，或通过多基站/多标签定位得到二维位置的 UWB，才适合作为 `uwb_primary` 的完整目标源。
+- 天线安装偏移、角度正负、单位和时间基准需要独立标定；adapter 应保留传感器原始采样时间，不能用
+  ROS 接收时刻冒充测量时刻。
+- 占位 UWB 节点继续保留给软件回归，但硬件 profile 不得把 placeholder 当作可用数据。
+
+### 2. 从直接 P 控制升级为局部路径规划与避障
+
+第一版保留 `direct_p` 作为调试、回归和无障碍台架后端，新增可切换的 `local_planner` 后端。局部规划器
+不直接发布真实 `/cmd_vel`，其结果仍需包装成 `FollowCommand`，经过现有目标授权、ReID inhibit、
+armed、急停、输入超时、限速和最终控制 watchdog。这样更换规划算法不会绕过已经建立的安全边界。
+
+```mermaid
+flowchart LR
+    T[授权目标 selected_target] --> G[移动跟随点生成器]
+    O[/odom + TF/] --> G
+    G --> P[局部规划后端]
+    S[LaserScan / PointCloud2] --> C[滚动局部代价地图]
+    O --> C
+    C --> P
+    P --> A[planner command adapter]
+    A --> F[FollowCommand]
+    F --> K[现有 follow_controller 安全门]
+    K --> V[隔离或真实 cmd_vel]
+```
+
+移动跟随点生成器应在目标消息的测量时间把目标转换到 `odom`，再生成与人物保持
+`desired_distance` 的跟随点，而不是把人体中心当作导航终点。目标更新应有频率限制、位置滞回和短时
+速度预测，避免移动目标导致规划器频繁取消与重建。被跟随者仍应保留人体安全半径，不能为了到达目标而
+从障碍层中完全删除。
+
+局部避障还必须增加独立的障碍物输入和滚动局部代价地图；当前人物测距不能替代环境感知。第一版可用
+2D 激光雷达，或经过地面、自体和噪声过滤的深度点云，并明确机器人 footprint、膨胀半径、盲区、
+最大速度/加速度和停止距离。没有后向感知时，硬件 profile 默认不应允许倒车。
+
+规划算法建议先建立 DWA 基线，再用相同数据集比较 TEB；MPC 留作更后期的实验方向。DWA 接入和计算
+成本较低，TEB 更适合进一步优化平滑度、运动学约束和障碍间距，但参数与失效模式也更多。框架应抽象
+`planner_backend` 接口，不与已经归档的 ROS1 Navigation 实现深度耦合，为以后替换实现或迁移
+ROS2/Nav2 保留边界。ROS Navigation 对局部规划器的标准输入包括里程计、传感器数据和目标，并输出
+安全速度命令；DWA 与 TEB 的适用语义可参考
+[ROS Navigation](https://github.com/ros-planning/navigation) 和
+[TEB local planner](https://github.com/rst-tu-dortmund/teb_local_planner)。
+
+### 3. 建立 `odom` 坐标与时空基准
+
+`odom` 是局部规划的前置条件，而不只是后续优化项。底盘 adapter 或状态估计器应提供唯一、连续的
+`odom -> base_footprint/base_link` TF，并同步发布带速度和协方差的 `/odom`。二维规划优先使用平面化
+的 `base_footprint`；`base_link` 继续表示机体本体，并通过 URDF/静态 TF 连接相机、UWB 和避障传感器。
+同一条 TF 边只能有一个发布权威，不能用静态 identity TF 冒充真实里程计。
+
+| 坐标 | 当前局部规划是否需要 | 作用 |
+| --- | --- | --- |
+| `base_link` | 必需 | 机器人机体和相对目标的主体坐标 |
+| `base_footprint` | 建议 | 去除俯仰、横滚和升沉对二维规划的影响 |
+| `odom` | 必需 | 短期连续、允许长期漂移的局部规划参考系 |
+| `map` | 暂不需要 | SLAM、重定位、持久地图、跨房间和全局路径使用 |
+| `world` | 不建议加入核心 TF | 仅在仿真真值、动捕或外部绝对坐标系统有明确语义时由适配层提供 |
+
+当前不需要新建名为 `world` 的坐标。REP-105 中 `odom` 本身就是连续的局部 world-fixed frame；
+`robot_localization` 的 `world_frame` 是选择 `odom` 或 `map` 的配置概念，并不要求存在 `/world` TF。
+只有未来加入 SLAM、全局重定位或固定地点导航时，才增加标准的
+`map -> odom -> base_footprint -> base_link`。若使用地理坐标或多机器人共享全球参考，再评估 `earth`；
+不要同时创建含义重叠的 `world`、`map` 和 `odom`。坐标语义以
+[REP-105](https://www.ros.org/reps/rep-0105.html) 为准。
+
+真实规划接入前，还需修正当前视觉定位中“相机与 `base_link` 重合且同向”的简化假设：图像应使用
+`camera_optical_frame`，相机、UWB 和避障传感器应有真实外参，并在测量时间戳上通过 tf2 转换。
+目标 TF 继续只用于可视化；带时间戳、有效性、session 和 mode 的目标消息才是运动权威。
+
+### 推荐实施顺序与验收门
+
+实际工程顺序建议为：
+
+1. UWB 驱动与标准 adapter 可独立并行开发，先完成时间戳、质量、断连和标定契约。
+2. 接入真实 `/odom`、`odom -> base_footprint/base_link` 和全部传感器静态外参。
+3. 接入激光或深度障碍物数据，建立 rolling local costmap、footprint 和碰撞膨胀参数。
+4. 实现 `tracking_goal_manager`，在 `odom` 中维护安全跟随点和目标短时预测。
+5. 先让 DWA 在 shadow mode 只计算和记录，不控制底盘；再输出到 `/follow/test_cmd_vel`。
+6. 受控低速场地通过后才连接底盘，随后用同一场景比较 TEB；确有全局导航需求时再加 `map` 和
+   global planner。
+
+每一阶段至少验证：目标、odom、TF、障碍传感器或 planner 任一超时都在设定 TTL 内归零；规划器不能
+绕过现有安全门；速度与加速度限制在规划器和最终控制器之间保持一致；静态墙、突然出现的障碍、横穿
+行人、窄通道、目标急停/转向和短时遮挡场景零碰撞。还应持续记录规划频率与 P95 延迟、最低障碍间距、
+跟随距离误差、速度抖动、重规划次数和失败率，并用固定 rosbag/仿真场景与现有 P 控制基线比较。
+
+后续可补充的优化包括：视觉/UWB/odom 的硬件时间同步，带协方差的目标滤波与速度预测，遥控/跟随/
+急停的速度仲裁，独立于规划器的近障硬停车和机器人侧 TTL watchdog，以及 `/diagnostics` 中的 odom、
+TF、costmap、规划耗时和停车原因。局部规划解决的是短视距避障；若需要绕出 U 形障碍、跨房间或按
+固定路线行进，才进入全局地图与全局规划阶段。
+
 ## 协议迁移与当前限制
 
 ### 从 `go2_follow` 迁移到 `hand_up_follow`
