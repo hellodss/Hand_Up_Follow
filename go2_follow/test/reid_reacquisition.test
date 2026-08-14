@@ -1,0 +1,106 @@
+<launch>
+  <arg name="config" default="$(find go2_follow)/config/visual_range.yaml"/>
+
+  <!-- Real authority/perception/control chain.  Only the ReID backend is
+       replaced by protocol messages published from the black-box test. -->
+  <node pkg="go2_follow" type="target_session_manager_node.py"
+        name="target_session_manager_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="camera_frame" value="usb_cam"/>
+    <param name="session_rate" value="60.0"/>
+    <param name="gesture_lock_confirm_time" value="0.10"/>
+    <param name="gesture_unlock_confirm_time" value="0.25"/>
+    <param name="gesture_min_frames" value="3"/>
+    <param name="gesture_gap_timeout" value="0.08"/>
+    <param name="gesture_lock_cooldown" value="0.04"/>
+    <param name="session_target_grace_timeout" value="0.10"/>
+    <param name="session_target_hard_timeout" value="0.32"/>
+    <param name="session_terminal_hold" value="0.08"/>
+    <param name="selected_target_timeout" value="0.24"/>
+    <param name="detection_timeout" value="0.22"/>
+    <param name="future_stamp_tolerance" value="0.04"/>
+    <param name="reid_enabled" value="true"/>
+    <param name="reid_auto_relink" value="true"/>
+    <!-- The synchronous black-box publisher deliberately injects many invalid
+         envelopes between valid heartbeats.  Production remains at 0.50 s;
+         this test-only budget avoids mistaking harness latency for a backend
+         failure, while verify_backend_stale still exercises fail-closed loss. -->
+    <param name="reid_result_timeout" value="1.50"/>
+    <!-- The protocol rejection matrix intentionally spans many independent
+         source frames.  Keep its functional case well below this test-only
+         search budget; a dedicated final case still verifies the timeout. -->
+    <param name="reid_search_timeout" value="25.00"/>
+    <param name="reid_match_threshold" value="0.82"/>
+    <param name="reid_single_candidate_threshold" value="0.90"/>
+    <param name="reid_margin_threshold" value="0.08"/>
+    <param name="reid_min_quality" value="0.40"/>
+    <param name="reid_confirm_frames" value="3"/>
+    <param name="reid_confirm_time" value="0.20"/>
+    <!-- Test-only scheduling allowance: this black-box test serializes each
+         detection ACK and ReID-result ACK.  Production configs remain 0.30 s
+         and receive frames continuously from one backend pipeline. -->
+    <param name="reid_candidate_gap_timeout" value="0.80"/>
+    <param name="reid_detection_cache_timeout" value="1.65"/>
+    <param name="reid_detection_cache_size" value="64"/>
+    <param name="reid_max_result_detection_skew" value="0.50"/>
+    <remap from="yolo/tracking" to="/yolo/tracking"/>
+    <remap from="follow/reid_result" to="/follow/reid_result"/>
+  </node>
+
+  <node pkg="go2_follow" type="target_tracker_node.py"
+        name="target_tracker_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="target_lock_required" value="true"/>
+    <param name="publish_tracker_image" value="false"/>
+    <param name="camera_frame" value="usb_cam"/>
+    <param name="target_session_timeout" value="0.22"/>
+    <param name="detection_timeout" value="0.22"/>
+    <param name="future_stamp_tolerance" value="0.04"/>
+    <param name="target_grace_timeout" value="0.06"/>
+    <param name="target_hard_timeout" value="0.18"/>
+    <param name="decision_rate" value="60.0"/>
+    <remap from="yolo/detections" to="/yolo/tracking"/>
+    <remap from="camera/image_raw" to="/usb_cam/image_raw"/>
+  </node>
+
+  <node pkg="go2_follow" type="target_localization_node.py"
+        name="target_localization_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="output_topic" value="follow/visual_candidate"/>
+    <param name="camera_frame" value="usb_cam"/>
+    <param name="base_frame" value="base_link"/>
+    <param name="range_timeout" value="0.22"/>
+    <param name="target_hard_timeout" value="0.22"/>
+    <param name="range_observation_max_skew" value="0.04"/>
+    <param name="future_stamp_tolerance" value="0.04"/>
+    <remap from="follow/range" to="/follow/range"/>
+  </node>
+
+  <include file="$(find go2_follow)/launch/follow_core.launch">
+    <arg name="config" value="$(arg config)"/>
+    <arg name="command_topic" value="/follow/command"/>
+    <arg name="cmd_vel_topic" value="/follow/test_cmd_vel"/>
+    <arg name="use_task_manager" value="false"/>
+    <arg name="use_action_executor" value="false"/>
+  </include>
+
+  <!-- Independent UWB-policy observer.  It shares only the authoritative
+       TargetSession heartbeat so the test can prove REIDENTIFYING inhibits
+       owner fallback across the whole robot, not just the visual policy. -->
+  <group ns="reid_uwb_gate">
+    <node pkg="go2_follow" type="behavior_manager_node.py"
+          name="behavior_manager_node" output="screen" required="true">
+      <rosparam command="load" file="$(find go2_follow)/config/uwb_primary.yaml"/>
+      <param name="task_state_required" value="false"/>
+      <param name="behavior_rate" value="60.0"/>
+      <param name="selected_target_timeout" value="0.24"/>
+      <param name="target_session_timeout" value="0.22"/>
+      <param name="selected_target_frame" value="reid_gate_selected_target"/>
+      <remap from="follow/target_session"
+             to="/reid_uwb_gate/session_input"/>
+    </node>
+  </group>
+
+  <test test-name="reid_reacquisition" pkg="go2_follow"
+        type="reid_reacquisition_test.py" time-limit="90"/>
+</launch>

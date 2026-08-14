@@ -14,6 +14,10 @@
   <arg name="action_backend" default="dry_run"/>
   <!-- Logic-only and rostest callers remain backward compatible by default. -->
   <arg name="use_target_lock" default="false"/>
+  <!-- Phase-2 identity proposals are optional and never bypass target lock. -->
+  <arg name="use_reid" default="false"/>
+  <!-- Separate opt-in: proposal diagnostics may be enabled without motion relink. -->
+  <arg name="reid_auto_relink" default="false"/>
 
   <node if="$(arg use_uwb_placeholder)" pkg="go2_follow" type="uwb_node.py" name="uwb_node" output="screen">
     <rosparam command="load" file="$(arg config)"/>
@@ -27,6 +31,8 @@
         type="target_session_manager_node.py" name="target_session_manager_node"
         output="screen" required="true">
     <rosparam command="load" file="$(arg config)"/>
+    <param name="reid_enabled" value="$(arg use_reid)"/>
+    <param name="reid_auto_relink" value="$(arg reid_auto_relink)"/>
     <remap from="yolo/tracking" to="$(arg detections_topic)"/>
   </node>
 

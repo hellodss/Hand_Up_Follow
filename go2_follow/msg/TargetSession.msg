@@ -4,6 +4,7 @@ uint8 STATE_LOCKED=2
 uint8 STATE_UNLOCK_PENDING=3
 uint8 STATE_COASTING=4
 uint8 STATE_RELEASED=5
+uint8 STATE_REIDENTIFYING=6
 
 uint8 GESTURE_NONE=0
 uint8 GESTURE_LEFT_ONLY=1
@@ -32,4 +33,14 @@ float32 gesture_confidence
 uint32 gesture_frames
 float32 gesture_duration
 float32 session_duration
+
+# Re-identification diagnostics.  These fields never grant motion authority.
+uint64 reid_epoch
+uint32 reid_gallery_revision
+string reid_model_fingerprint
+bool reid_gallery_ready
+string reid_candidate_tracker_id
+float32 reid_candidate_similarity
+float32 reid_candidate_margin
+uint32 reid_candidate_frames
 string detail

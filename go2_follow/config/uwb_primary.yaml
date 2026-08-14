@@ -45,6 +45,20 @@ session_max_target_jump: 0.75
 session_max_position_variance: 4.0
 session_terminal_hold: 1.00
 session_rate: 25.0
+reid_enabled: false
+reid_auto_relink: false
+reid_result_timeout: 0.50
+reid_search_timeout: 30.00
+reid_match_threshold: 0.82
+reid_single_candidate_threshold: 0.90
+reid_margin_threshold: 0.08
+reid_min_quality: 0.40
+reid_confirm_frames: 3
+reid_confirm_time: 0.20
+reid_candidate_gap_timeout: 0.30
+reid_detection_cache_timeout: 1.00
+reid_detection_cache_size: 128
+reid_max_result_detection_skew: 0.50
 
 # Explicit visual-task gate and lifecycle. The action name is diagnostic metadata;
 # ACTION keeps the base stopped and does not execute a gesture or sound by itself.

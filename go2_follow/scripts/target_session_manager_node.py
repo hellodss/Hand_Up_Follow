@@ -12,6 +12,7 @@ import math
 import secrets
 import threading
 import time
+from collections import OrderedDict
 
 import rospy
 import tf2_ros
@@ -19,7 +20,7 @@ from geometry_msgs.msg import TransformStamped
 from std_msgs.msg import Header
 from yolo_msgs.msg import DetectionArray
 
-from go2_follow.msg import TargetSession, TrackedTarget
+from go2_follow.msg import ReidResult, TargetSession, TrackedTarget
 from go2_follow.srv import ReleaseTargetSession, ReleaseTargetSessionResponse
 
 
@@ -36,6 +37,7 @@ class TargetSessionManager:
         TargetSession.STATE_LOCKED,
         TargetSession.STATE_UNLOCK_PENDING,
         TargetSession.STATE_COASTING,
+        TargetSession.STATE_REIDENTIFYING,
     )
 
     # UNLOCK_PENDING remains an active lifecycle state so the same person can
@@ -54,6 +56,7 @@ class TargetSessionManager:
         TargetSession.STATE_UNLOCK_PENDING: "UNLOCK_PENDING",
         TargetSession.STATE_COASTING: "COASTING",
         TargetSession.STATE_RELEASED: "RELEASED",
+        TargetSession.STATE_REIDENTIFYING: "REIDENTIFYING",
     }
 
     def __init__(self):
@@ -97,6 +100,37 @@ class TargetSessionManager:
         self.terminal_hold = max(
             float(rospy.get_param("~session_terminal_hold", 1.0)), 0.0)
         self.rate_hz = max(float(rospy.get_param("~session_rate", 25.0)), 1.0)
+        self.reid_enabled = bool(rospy.get_param("~reid_enabled", False))
+        self.reid_auto_relink = bool(
+            rospy.get_param("~reid_auto_relink", False))
+        self.reid_result_timeout = max(
+            float(rospy.get_param("~reid_result_timeout", 0.50)), 0.05)
+        self.reid_search_timeout = max(
+            float(rospy.get_param("~reid_search_timeout", 30.0)),
+            self.reid_result_timeout)
+        self.reid_match_threshold = float(
+            rospy.get_param("~reid_match_threshold", 0.82))
+        self.reid_single_candidate_threshold = float(
+            rospy.get_param("~reid_single_candidate_threshold", 0.90))
+        self.reid_margin_threshold = max(
+            float(rospy.get_param("~reid_margin_threshold", 0.08)), 0.0)
+        self.reid_min_quality = float(
+            rospy.get_param("~reid_min_quality", 0.40))
+        self.reid_confirm_frames = max(
+            int(rospy.get_param("~reid_confirm_frames", 3)), 1)
+        self.reid_confirm_time = max(
+            float(rospy.get_param("~reid_confirm_time", 0.20)), 0.0)
+        self.reid_candidate_gap_timeout = max(
+            float(rospy.get_param("~reid_candidate_gap_timeout", 0.30)),
+            0.01)
+        self.reid_detection_cache_timeout = max(
+            float(rospy.get_param("~reid_detection_cache_timeout", 1.0)),
+            self.reid_result_timeout)
+        self.reid_detection_cache_size = max(
+            int(rospy.get_param("~reid_detection_cache_size", 128)), 1)
+        self.reid_max_result_detection_skew = max(
+            float(rospy.get_param(
+                "~reid_max_result_detection_skew", 0.50)), 0.0)
         self.base_frame = str(rospy.get_param("~base_frame", "base_link"))
         self.detection_frame = str(
             rospy.get_param("~camera_frame", "usb_cam"))
@@ -123,6 +157,16 @@ class TargetSessionManager:
             self.max_position_variance,
             self.terminal_hold,
             self.rate_hz,
+            self.reid_result_timeout,
+            self.reid_search_timeout,
+            self.reid_match_threshold,
+            self.reid_single_candidate_threshold,
+            self.reid_margin_threshold,
+            self.reid_min_quality,
+            self.reid_confirm_time,
+            self.reid_candidate_gap_timeout,
+            self.reid_detection_cache_timeout,
+            self.reid_max_result_detection_skew,
         )
         if not all(math.isfinite(value) for value in numeric_parameters):
             raise rospy.ROSInitException("target-session parameters must be finite")
@@ -139,6 +183,13 @@ class TargetSessionManager:
                 or self.max_position_variance <= 0.0):
             raise rospy.ROSInitException(
                 "session continuity and variance limits must be positive")
+        if (not -1.0 <= self.reid_match_threshold <= 1.0
+                or not -1.0 <= self.reid_single_candidate_threshold <= 1.0
+                or self.reid_single_candidate_threshold
+                < self.reid_match_threshold
+                or not 0.0 <= self.reid_margin_threshold <= 2.0
+                or not 0.0 <= self.reid_min_quality <= 1.0):
+            raise rospy.ROSInitException("invalid ReID acceptance thresholds")
         if (not self.base_frame or not self.detection_frame
                 or not self.authorized_target_frame):
             raise rospy.ROSInitException("target-session frame names must be non-empty")
@@ -178,6 +229,30 @@ class TargetSessionManager:
         self.visual_candidate_received_mono = None
         self.last_candidate_stamp = rospy.Time(0)
         self.last_candidate_position = None
+        self.relink_candidate_barrier_stamp = rospy.Time(0)
+
+        # ReID is diagnostic-only until hard loss.  The manager remains the
+        # sole authority and binds every result to an exact accepted detection
+        # frame, process generation, session revision, model, and gallery.
+        self.reid_detection_cache = OrderedDict()
+        self.latest_reid_result = None
+        self.latest_reid_result_received_mono = None
+        self.last_reid_result_stamp = rospy.Time(0)
+        self.reid_epoch = 0
+        self.reid_gallery_revision = 0
+        self.reid_gallery_size = 0
+        self.reid_model_fingerprint = ""
+        self.reid_gallery_ready = False
+        self.reid_search_started_mono = None
+        self.reid_search_detection_barrier_stamp = rospy.Time(0)
+        self.last_reid_detection_stamp = rospy.Time(0)
+        self.reid_last_valid_result_mono = None
+        self.reid_candidate_tracker_id = ""
+        self.reid_candidate_similarity = 0.0
+        self.reid_candidate_margin = 0.0
+        self.reid_candidate_frames = 0
+        self.reid_candidate_started_stamp = rospy.Time(0)
+        self.reid_candidate_detection_stamp = rospy.Time(0)
 
         self.session_publisher = rospy.Publisher(
             "follow/target_session", TargetSession, queue_size=1, latch=True)
@@ -189,6 +264,9 @@ class TargetSessionManager:
         rospy.Subscriber(
             "follow/visual_candidate", TrackedTarget,
             self.on_visual_candidate, queue_size=1)
+        rospy.Subscriber(
+            "follow/reid_result", ReidResult,
+            self.on_reid_result, queue_size=1)
         self.release_service = rospy.Service(
             "follow/target/release", ReleaseTargetSession, self.release_session)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
@@ -197,9 +275,11 @@ class TargetSessionManager:
             self.publish_snapshot_locked(rospy.Time.now(), time.monotonic())
         rospy.loginfo(
             "Target session manager started; one-hand %.2fs/%d frames locks, "
-            "both-hands %.2fs unlocks; hard retention %.2fs",
+            "both-hands %.2fs unlocks; hard retention %.2fs; ReID %s/%s",
             self.lock_confirm_time, self.min_frames,
-            self.unlock_confirm_time, self.target_hard_timeout)
+            self.unlock_confirm_time, self.target_hard_timeout,
+            "enabled" if self.reid_enabled else "disabled",
+            "auto-relink" if self.reid_auto_relink else "proposal-only")
 
     @staticmethod
     def next_uint32(value):
@@ -221,6 +301,67 @@ class TargetSessionManager:
         self.gesture_duration = 0.0
         self.current_gesture = TargetSession.GESTURE_NONE
         self.pose_valid = False
+
+    def reset_reid_candidate_locked(self):
+        self.reid_candidate_tracker_id = ""
+        self.reid_candidate_similarity = 0.0
+        self.reid_candidate_margin = 0.0
+        self.reid_candidate_frames = 0
+        self.reid_candidate_started_stamp = rospy.Time(0)
+        self.reid_candidate_detection_stamp = rospy.Time(0)
+
+    def reset_reid_search_locked(self, clear_backend=True):
+        self.reid_search_started_mono = None
+        self.reid_search_detection_barrier_stamp = rospy.Time(0)
+        self.last_reid_detection_stamp = rospy.Time(0)
+        self.reid_last_valid_result_mono = None
+        self.reid_detection_cache.clear()
+        self.reset_reid_candidate_locked()
+        if clear_backend:
+            self.reid_epoch = 0
+            self.reid_gallery_revision = 0
+            self.reid_gallery_size = 0
+            self.reid_model_fingerprint = ""
+            self.reid_gallery_ready = False
+
+    @staticmethod
+    def detection_cache_key(header):
+        return (str(header.frame_id), int(header.stamp.to_nsec()))
+
+    def prune_detection_cache_locked(self, now_mono):
+        while self.reid_detection_cache:
+            _key, (received_mono, _detections) = next(
+                iter(self.reid_detection_cache.items()))
+            if (len(self.reid_detection_cache)
+                    <= self.reid_detection_cache_size
+                    and now_mono - received_mono
+                    <= self.reid_detection_cache_timeout):
+                break
+            self.reid_detection_cache.popitem(last=False)
+
+    def cache_detection_locked(self, header, detections, now_mono):
+        if not self.reid_enabled:
+            return
+        key = self.detection_cache_key(header)
+        # Keep immutable continuity data only.  It proves that each proposed
+        # tracker ID actually existed in the exact accepted source frame.
+        cached = {
+            detector_id: self.bbox_tuple(detection)
+            for detector_id, detection in detections.items()
+        }
+        self.reid_detection_cache[key] = (now_mono, cached)
+        self.reid_detection_cache.move_to_end(key)
+        self.prune_detection_cache_locked(now_mono)
+
+    def cached_detection_ids_locked(self, header, now_mono):
+        self.prune_detection_cache_locked(now_mono)
+        entry = self.reid_detection_cache.get(self.detection_cache_key(header))
+        if entry is None:
+            return None
+        received_mono, detections = entry
+        if now_mono - received_mono > self.reid_detection_cache_timeout:
+            return None
+        return detections
 
     @staticmethod
     def finite_detection(detection):
@@ -345,12 +486,26 @@ class TargetSessionManager:
                 if previous is None or detection.score > previous.score:
                     detections[detector_id] = detection
 
+            self.cache_detection_locked(message.header, detections, now_mono)
+
             if self.state in (TargetSession.STATE_IDLE,
                               TargetSession.STATE_LOCK_PENDING):
                 self.handle_lock_candidates_locked(detections, now_mono)
+            elif self.state == TargetSession.STATE_REIDENTIFYING:
+                self.handle_reidentifying_detections_locked(
+                    detections, now_ros, now_mono)
             elif self.state in self.ACTIVE_STATES:
                 self.handle_bound_detection_locked(detections, now_ros, now_mono)
             self.publish_snapshot_locked(now_ros, now_mono)
+
+    def handle_reidentifying_detections_locked(
+            self, _detections, now_ros, now_mono):
+        # Detector IDs have no authority in this state.  Detection frames are
+        # cached above solely so a ReID result can be tied to an exact frame.
+        self.detection_present = False
+        self.pose_valid = False
+        self.current_gesture = TargetSession.GESTURE_NONE
+        self.update_reidentifying_locked(now_ros, now_mono)
 
     def handle_lock_candidates_locked(self, detections, now_mono):
         candidates = []
@@ -424,6 +579,12 @@ class TargetSessionManager:
         self.visual_candidate_received_mono = None
         self.last_candidate_stamp = rospy.Time(0)
         self.last_candidate_position = None
+        self.relink_candidate_barrier_stamp = rospy.Time(0)
+        self.latest_reid_result = None
+        self.latest_reid_result_received_mono = None
+        self.last_reid_result_stamp = rospy.Time(0)
+        self.reid_detection_cache.clear()
+        self.reset_reid_search_locked(clear_backend=True)
         self.reset_gesture_locked()
         self.detection_present = True
         self.pose_valid = True
@@ -518,14 +679,321 @@ class TargetSessionManager:
             return
         age = now_mono - self.bound_last_seen_mono
         if age > self.target_hard_timeout:
-            self.release_locked("target_hard_timeout", now_ros, now_mono)
+            if self.reid_gallery_is_ready_locked(now_ros, now_mono):
+                self.enter_reidentifying_locked(now_ros, now_mono)
+            else:
+                self.release_locked("target_hard_timeout", now_ros, now_mono)
         elif age > self.target_grace_timeout:
             self.transition_locked(TargetSession.STATE_COASTING, "target_temporarily_lost")
+
+    def reid_gallery_is_ready_locked(self, now_ros, now_mono):
+        result = self.latest_reid_result
+        if not self.reid_enabled or result is None:
+            return False
+        if self.latest_reid_result_received_mono is None:
+            return False
+        receipt_age = now_mono - self.latest_reid_result_received_mono
+        stamp_age = (now_ros - result.header.stamp).to_sec()
+        return (
+            0.0 <= receipt_age <= self.reid_result_timeout
+            and -self.future_stamp_tolerance
+            <= stamp_age <= self.reid_result_timeout
+            and result.reid_epoch != 0
+            and result.manager_epoch == self.manager_epoch
+            and result.session_id == self.session_id
+            and result.session_revision == self.revision
+            and result.gallery_revision != 0
+            and result.enrolled_tracker_id == self.tracker_id
+            and bool(str(result.model_fingerprint).strip())
+            and result.healthy
+            and result.gallery_ready
+            and result.gallery_size > 0)
+
+    def enter_reidentifying_locked(self, now_ros, now_mono):
+        result = self.latest_reid_result
+        # Revoke target output before publishing the new lifecycle state.
+        self.visual_candidate = None
+        self.visual_candidate_received_mono = None
+        self.last_candidate_stamp = rospy.Time(0)
+        self.last_candidate_position = None
+        self.target_publisher.publish(self.invalid_target_locked(now_ros))
+        self.bound_bbox = None
+        self.detection_present = False
+        self.pose_valid = False
+        self.current_gesture = TargetSession.GESTURE_NONE
+        self.reid_epoch = int(result.reid_epoch)
+        self.reid_gallery_revision = int(result.gallery_revision)
+        self.reid_gallery_size = int(result.gallery_size)
+        self.reid_model_fingerprint = str(result.model_fingerprint)
+        self.reid_gallery_ready = True
+        self.reid_search_started_mono = now_mono
+        # Results from before the search state can be delayed in ROS queues.
+        # Start a fresh detection domain: every ReID source frame must be
+        # strictly newer than the last frame accepted at this transition.
+        self.reid_search_detection_barrier_stamp = self.last_detection_stamp
+        self.last_reid_detection_stamp = rospy.Time(0)
+        self.reid_detection_cache.clear()
+        self.reid_last_valid_result_mono = None
+        self.reset_reid_candidate_locked()
+        self.transition_locked(
+            TargetSession.STATE_REIDENTIFYING, "reid_waiting_for_backend")
+
+    def update_reidentifying_locked(self, now_ros, now_mono):
+        if self.state != TargetSession.STATE_REIDENTIFYING:
+            return
+        if (self.reid_search_started_mono is None
+                or now_mono - self.reid_search_started_mono
+                > self.reid_search_timeout):
+            self.release_locked("reid_search_timeout", now_ros, now_mono)
+            return
+        freshness_origin = (
+            self.reid_last_valid_result_mono
+            if self.reid_last_valid_result_mono is not None
+            else self.reid_search_started_mono)
+        if (freshness_origin is None
+                or now_mono - freshness_origin > self.reid_result_timeout):
+            self.release_locked("reid_backend_stale", now_ros, now_mono)
+            return
+
+    def reid_result_envelope_locked(
+            self, result, now_ros, now_mono, enforce_backend_binding=True):
+        if not self.reid_enabled or self.state not in self.ACTIVE_STATES:
+            return None
+        if (result.header.stamp == rospy.Time(0)
+                or result.header.frame_id != self.detection_frame
+                or result.detection_header.stamp == rospy.Time(0)
+                or result.detection_header.frame_id != self.detection_frame):
+            return None
+        if (self.state == TargetSession.STATE_REIDENTIFYING
+                and (self.reid_search_detection_barrier_stamp
+                     == rospy.Time(0)
+                     or result.detection_header.stamp
+                     <= self.reid_search_detection_barrier_stamp
+                     or (self.last_reid_detection_stamp != rospy.Time(0)
+                         and result.detection_header.stamp
+                         <= self.last_reid_detection_stamp))):
+            return None
+        result_age = (now_ros - result.header.stamp).to_sec()
+        source_skew = (
+            result.header.stamp - result.detection_header.stamp).to_sec()
+        if (not -self.future_stamp_tolerance
+                <= result_age <= self.reid_result_timeout
+                or not -self.future_stamp_tolerance
+                <= source_skew <= self.reid_max_result_detection_skew
+                or (self.last_reid_result_stamp != rospy.Time(0)
+                    and result.header.stamp <= self.last_reid_result_stamp)):
+            return None
+        cached_detections = self.cached_detection_ids_locked(
+            result.detection_header, now_mono)
+        if cached_detections is None:
+            return None
+        if (result.reid_epoch == 0
+                or result.manager_epoch != self.manager_epoch
+                or self.session_id == 0
+                or result.session_id != self.session_id
+                or result.session_revision != self.revision
+                or not str(result.model_fingerprint).strip()):
+            return None
+        if (enforce_backend_binding
+                and result.enrolled_tracker_id != self.tracker_id):
+            return None
+
+        seen_ids = set()
+        for candidate in result.candidates:
+            tracker_id = str(candidate.tracker_id).strip()
+            similarity = float(candidate.similarity)
+            quality = float(candidate.quality)
+            if (not tracker_id
+                    or tracker_id in seen_ids
+                    or tracker_id not in cached_detections
+                    or not math.isfinite(similarity)
+                    or not -1.0 <= similarity <= 1.0
+                    or not math.isfinite(quality)
+                    or not 0.0 <= quality <= 1.0):
+                return None
+            seen_ids.add(tracker_id)
+        return cached_detections
+
+    def reid_backend_changed_locked(self, result):
+        return (
+            self.state == TargetSession.STATE_REIDENTIFYING
+            and result.manager_epoch == self.manager_epoch
+            and result.session_id == self.session_id
+            and result.session_revision == self.revision
+            and (
+                result.reid_epoch != self.reid_epoch
+                or result.gallery_revision != self.reid_gallery_revision
+                or result.gallery_size != self.reid_gallery_size
+                or str(result.model_fingerprint)
+                != self.reid_model_fingerprint
+                or result.enrolled_tracker_id != self.tracker_id))
+
+    def on_reid_result(self, result):
+        now_ros = rospy.Time.now()
+        now_mono = time.monotonic()
+        with self.lock:
+            if not self.reid_enabled:
+                return
+            cached_detections = self.reid_result_envelope_locked(
+                result, now_ros, now_mono,
+                enforce_backend_binding=(
+                    self.state != TargetSession.STATE_REIDENTIFYING))
+            if cached_detections is None:
+                rospy.logwarn_throttle(
+                    5.0, "Rejected unbound or malformed ReID result")
+                return
+            if self.state == TargetSession.STATE_REIDENTIFYING:
+                # This source-frame watermark is independent of candidate
+                # quality and match acceptance.  Empty, low-quality, and
+                # below-threshold results still prevent later source replay.
+                self.last_reid_detection_stamp = (
+                    result.detection_header.stamp)
+            # Once a search starts, a backend generation, model, gallery, or
+            # enrollment change destroys the identity proof.  Fail closed
+            # instead of silently accepting a newly initialized backend.
+            if self.reid_backend_changed_locked(result):
+                self.release_locked(
+                    "reid_backend_or_gallery_changed", now_ros, now_mono)
+                self.publish_snapshot_locked(now_ros, now_mono)
+                return
+
+            self.last_reid_result_stamp = result.header.stamp
+            self.latest_reid_result = copy.deepcopy(result)
+            self.latest_reid_result_received_mono = now_mono
+            if self.state != TargetSession.STATE_REIDENTIFYING:
+                self.reid_epoch = int(result.reid_epoch)
+                self.reid_gallery_revision = int(result.gallery_revision)
+                self.reid_gallery_size = int(result.gallery_size)
+                self.reid_model_fingerprint = str(result.model_fingerprint)
+                self.reid_gallery_ready = bool(
+                    result.healthy and result.gallery_ready
+                    and result.gallery_revision != 0
+                    and result.gallery_size > 0)
+                self.publish_snapshot_locked(now_ros, now_mono)
+                return
+
+            self.reid_last_valid_result_mono = now_mono
+            if (not result.healthy or not result.gallery_ready
+                    or result.gallery_size == 0):
+                self.release_locked("reid_backend_unhealthy", now_ros, now_mono)
+                self.publish_snapshot_locked(now_ros, now_mono)
+                return
+            self.reid_gallery_ready = True
+            self.handle_reid_candidates_locked(
+                result, cached_detections, now_ros, now_mono)
+            self.publish_snapshot_locked(now_ros, now_mono)
+
+    def handle_reid_candidates_locked(
+            self, result, cached_detections, now_ros, now_mono):
+        # Quality is an eligibility gate, not merely another ranking signal.
+        # In particular, a low-quality runner-up must not turn one trustworthy
+        # sample into the less strict multi-candidate decision path.
+        candidates = sorted(
+            (candidate for candidate in result.candidates
+             if float(candidate.quality) >= self.reid_min_quality),
+            key=lambda candidate: float(candidate.similarity),
+            reverse=True)
+        if not candidates:
+            self.reset_reid_candidate_locked()
+            self.detail = (
+                "reid_candidate_low_quality"
+                if result.candidates else "reid_searching")
+            return
+
+        top = candidates[0]
+        top_id = str(top.tracker_id).strip()
+        similarity = float(top.similarity)
+        margin = (
+            similarity - float(candidates[1].similarity)
+            if len(candidates) > 1 else 0.0)
+        source_stamp = result.detection_header.stamp
+        if (self.reid_candidate_detection_stamp != rospy.Time(0)
+                and source_stamp <= self.reid_candidate_detection_stamp):
+            self.detail = "reid_duplicate_candidate_frame"
+            return
+        previous_id = self.reid_candidate_tracker_id
+        self.reid_candidate_tracker_id = top_id
+        self.reid_candidate_similarity = similarity
+        self.reid_candidate_margin = margin
+
+        if len(candidates) == 1:
+            score_accepted = similarity >= self.reid_single_candidate_threshold
+        else:
+            score_accepted = (
+                similarity >= self.reid_match_threshold
+                and margin >= self.reid_margin_threshold)
+        if not score_accepted:
+            self.reid_candidate_frames = 0
+            self.reid_candidate_started_stamp = rospy.Time(0)
+            self.reid_candidate_detection_stamp = rospy.Time(0)
+            self.detail = "reid_candidate_below_threshold"
+            return
+
+        continuing = (
+            top_id == previous_id
+            and self.reid_candidate_detection_stamp != rospy.Time(0)
+            and (source_stamp - self.reid_candidate_detection_stamp).to_sec()
+            <= self.reid_candidate_gap_timeout)
+        if not continuing:
+            self.reid_candidate_started_stamp = source_stamp
+            self.reid_candidate_frames = 0
+        self.reid_candidate_tracker_id = top_id
+        self.reid_candidate_detection_stamp = source_stamp
+        self.reid_candidate_frames = min(
+            self.reid_candidate_frames + 1, UINT32_MAX)
+        duration = max(
+            0.0,
+            (source_stamp - self.reid_candidate_started_stamp).to_sec())
+        self.detail = "reid_confirming_candidate"
+        if (self.reid_candidate_frames >= self.reid_confirm_frames
+                and duration >= self.reid_confirm_time):
+            if self.reid_auto_relink:
+                self.relink_locked(
+                    top_id, cached_detections[top_id], result,
+                    now_ros, now_mono)
+            else:
+                self.detail = "reid_candidate_confirmed_auto_relink_disabled"
+
+    def relink_locked(
+            self, tracker_id, cached_bbox, result, now_ros, now_mono):
+        # Publish a stop barrier before atomically changing the authorized
+        # tracker binding.  A fresh visual candidate is required afterwards.
+        self.target_publisher.publish(self.invalid_target_locked(now_ros))
+        self.visual_candidate = None
+        self.visual_candidate_received_mono = None
+        self.last_candidate_stamp = rospy.Time(0)
+        self.last_candidate_position = None
+        # session_id intentionally survives a ReID relink, so it cannot by
+        # itself distinguish already queued TrackedTarget messages belonging
+        # to the old tracker binding.  Require a target derived strictly after
+        # this exact ReID source frame before restoring motion authority.
+        self.relink_candidate_barrier_stamp = result.detection_header.stamp
+        previous_tracker_id = self.tracker_id
+        self.tracker_id = str(tracker_id)
+        # The old track's bbox is discarded.  Continuity starts from the bbox
+        # belonging to the exact source detection accepted above.
+        self.bound_bbox = tuple(cached_bbox)
+        self.bound_last_seen_mono = now_mono
+        self.bound_detection_stamp = result.detection_header.stamp
+        self.detection_present = True
+        self.pose_valid = False
+        self.current_gesture = TargetSession.GESTURE_NONE
+        self.reset_reid_search_locked(clear_backend=False)
+        detail = (
+            "reid_same_tracker_recovered"
+            if self.tracker_id == previous_tracker_id
+            else "reid_relink_confirmed")
+        self.transition_locked(TargetSession.STATE_LOCKED, detail)
 
     def on_visual_candidate(self, target):
         now_ros = rospy.Time.now()
         now_mono = time.monotonic()
         with self.lock:
+            if self.state == TargetSession.STATE_REIDENTIFYING:
+                self.visual_candidate = None
+                self.visual_candidate_received_mono = None
+                self.publish_snapshot_locked(now_ros, now_mono)
+                return
             # A candidate from an old session can never replace the current one.
             if self.session_id == 0 or target.track_id != self.session_id:
                 return
@@ -535,12 +1003,17 @@ class TargetSessionManager:
             stamp_ordered = (
                 self.last_candidate_stamp == rospy.Time(0)
                 or target.header.stamp >= self.last_candidate_stamp)
+            relink_barrier_passed = (
+                self.relink_candidate_barrier_stamp == rospy.Time(0)
+                or target.header.stamp
+                > self.relink_candidate_barrier_stamp)
             envelope_valid = (
                 target.header.frame_id == self.base_frame
                 and -self.future_stamp_tolerance
                 <= stamp_age <= self.target_timeout
                 and target.source == TrackedTarget.SOURCE_VISUAL_RANGE
-                and stamp_ordered)
+                and stamp_ordered
+                and relink_barrier_passed)
             if not envelope_valid:
                 self.visual_candidate = None
                 self.visual_candidate_received_mono = None
@@ -576,6 +1049,9 @@ class TargetSessionManager:
                     self.publish_snapshot_locked(now_ros, now_mono)
                     return
                 self.last_candidate_position = position
+                # Only a fully validated, fresh target may retire the relink
+                # barrier.  Invalid heartbeats never restore authority.
+                self.relink_candidate_barrier_stamp = rospy.Time(0)
             self.last_candidate_stamp = target.header.stamp
             self.visual_candidate = copy.deepcopy(target)
             self.visual_candidate_received_mono = now_mono
@@ -659,6 +1135,12 @@ class TargetSessionManager:
         self.visual_candidate_received_mono = None
         self.last_candidate_stamp = rospy.Time(0)
         self.last_candidate_position = None
+        self.relink_candidate_barrier_stamp = rospy.Time(0)
+        self.latest_reid_result = None
+        self.latest_reid_result_received_mono = None
+        self.last_reid_result_stamp = rospy.Time(0)
+        self.reid_detection_cache.clear()
+        self.reset_reid_search_locked(clear_backend=True)
         self.target_publisher.publish(self.invalid_target_locked(now_ros))
 
     def reset_to_idle_locked(self):
@@ -674,6 +1156,12 @@ class TargetSessionManager:
         self.visual_candidate_received_mono = None
         self.last_candidate_stamp = rospy.Time(0)
         self.last_candidate_position = None
+        self.relink_candidate_barrier_stamp = rospy.Time(0)
+        self.latest_reid_result = None
+        self.latest_reid_result_received_mono = None
+        self.last_reid_result_stamp = rospy.Time(0)
+        self.reid_detection_cache.clear()
+        self.reset_reid_search_locked(clear_backend=True)
         self.detection_present = False
         self.reset_gesture_locked()
         self.transition_locked(TargetSession.STATE_IDLE, "waiting_for_lock_gesture")
@@ -721,6 +1209,14 @@ class TargetSessionManager:
         message.gesture_duration = self.gesture_duration
         if self.session_started_mono is not None:
             message.session_duration = max(0.0, now_mono - self.session_started_mono)
+        message.reid_epoch = self.reid_epoch
+        message.reid_gallery_revision = self.reid_gallery_revision
+        message.reid_model_fingerprint = self.reid_model_fingerprint
+        message.reid_gallery_ready = self.reid_gallery_ready
+        message.reid_candidate_tracker_id = self.reid_candidate_tracker_id
+        message.reid_candidate_similarity = self.reid_candidate_similarity
+        message.reid_candidate_margin = self.reid_candidate_margin
+        message.reid_candidate_frames = self.reid_candidate_frames
         message.detail = self.detail
         return message
 
@@ -753,6 +1249,8 @@ class TargetSessionManager:
                         TargetSession.STATE_IDLE, "lock_gesture_timeout")
             elif self.state == TargetSession.STATE_UNLOCK_PENDING:
                 self.update_unlock_pending_locked(now_ros, now_mono)
+            elif self.state == TargetSession.STATE_REIDENTIFYING:
+                self.update_reidentifying_locked(now_ros, now_mono)
             elif self.state in self.ACTIVE_STATES:
                 self.update_loss_locked(now_ros, now_mono)
             elif (self.state == TargetSession.STATE_RELEASED

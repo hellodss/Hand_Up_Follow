@@ -7,7 +7,13 @@ import rospy
 import tf2_ros
 from geometry_msgs.msg import TransformStamped
 
-from go2_follow.msg import SelectedTarget, TaskState, TaskTarget, TrackedTarget
+from go2_follow.msg import (
+    SelectedTarget,
+    TargetSession,
+    TaskState,
+    TaskTarget,
+    TrackedTarget,
+)
 
 
 class BehaviorManager:
@@ -24,6 +30,8 @@ class BehaviorManager:
             float(rospy.get_param("~task_state_timeout", 0.7)), 0.05)
         self.task_target_timeout = max(
             float(rospy.get_param("~task_visual_timeout", self.target_timeout)), 0.05)
+        self.target_session_timeout = max(
+            float(rospy.get_param("~target_session_timeout", 0.5)), 0.05)
         self.future_stamp_tolerance = max(
             float(rospy.get_param("~task_future_stamp_tolerance", 0.10)), 0.0)
         self.task_state_required = bool(rospy.get_param(
@@ -40,6 +48,13 @@ class BehaviorManager:
         self.task_state_received_mono = None
         self.task_target = None
         self.task_target_received_mono = None
+        self.target_session = None
+        self.target_session_received_mono = None
+        # Once REIDENTIFYING is observed, keep the whole behavior layer
+        # inhibited until the session authority explicitly publishes a newer
+        # non-ReID state.  A manager crash must not make UWB fallback motion
+        # resume merely because its last heartbeat became stale.
+        self.reid_inhibit = False
         self.lock = threading.Lock()
 
         self.publisher = rospy.Publisher("follow/selected_target", SelectedTarget, queue_size=1)
@@ -52,6 +67,9 @@ class BehaviorManager:
             "follow/task_state", TaskState, self.on_task_state, queue_size=1)
         rospy.Subscriber(
             "follow/task_target", TaskTarget, self.on_task_target, queue_size=1)
+        rospy.Subscriber(
+            "follow/target_session", TargetSession,
+            self.on_target_session, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
         rospy.on_shutdown(self.shutdown)
         rospy.loginfo(
@@ -100,6 +118,64 @@ class BehaviorManager:
                 return
             self.task_target = task_target
             self.task_target_received_mono = now_mono
+
+    def on_target_session(self, session):
+        now_ros = rospy.Time.now()
+        now_mono = time.monotonic()
+        if session.header.stamp == rospy.Time(0) or session.manager_epoch == 0:
+            return
+        age = (now_ros - session.header.stamp).to_sec()
+        if not -self.future_stamp_tolerance <= age <= self.target_session_timeout:
+            return
+        known_states = (
+            TargetSession.STATE_IDLE,
+            TargetSession.STATE_LOCK_PENDING,
+            TargetSession.STATE_LOCKED,
+            TargetSession.STATE_UNLOCK_PENDING,
+            TargetSession.STATE_COASTING,
+            TargetSession.STATE_RELEASED,
+            TargetSession.STATE_REIDENTIFYING,
+        )
+        if session.state not in known_states:
+            return
+        expected_active = session.state in (
+            TargetSession.STATE_LOCKED,
+            TargetSession.STATE_UNLOCK_PENDING,
+            TargetSession.STATE_COASTING,
+            TargetSession.STATE_REIDENTIFYING,
+        )
+        if (bool(session.active) != expected_active
+                or (expected_active
+                    and (session.session_id == 0 or not session.tracker_id))):
+            return
+        with self.lock:
+            if self.target_session is not None:
+                current = self.target_session
+                same_epoch = session.manager_epoch == current.manager_epoch
+                same_session = (
+                    same_epoch and session.session_id == current.session_id)
+                # A REIDENTIFYING stop latch can only be cleared by a later
+                # revision from the exact authority/session that created it.
+                # A different random epoch is not orderable and therefore
+                # cannot silently reopen motion.  In production the manager is
+                # a required node, so its restart tears down this launch.
+                if self.reid_inhibit and not same_session:
+                    return
+                if same_session:
+                    if session.revision < current.revision:
+                        return
+                    if session.revision == current.revision:
+                        if session.state != current.state:
+                            return
+                        if session.header.stamp <= current.header.stamp:
+                            return
+                elif same_epoch and session.revision <= current.revision:
+                    return
+            self.target_session = session
+            self.target_session_received_mono = now_mono
+            self.reid_inhibit = (
+                session.active
+                and session.state == TargetSession.STATE_REIDENTIFYING)
 
     @staticmethod
     def finite_target(target):
@@ -179,6 +255,11 @@ class BehaviorManager:
         )
 
     def choose_target(self, now_ros, now_mono):
+        # Re-identification is an identity-uncertain stop barrier, not merely a
+        # visual-source preference.  This check intentionally precedes both
+        # visual_range selection and uwb_primary owner fallback.
+        if self.reid_inhibit:
+            return None, SelectedTarget.MODE_IDLE, 0, 0
         visual_valid = self.target_is_fresh_valid(
             self.visual_target,
             self.visual_received_mono,

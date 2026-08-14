@@ -18,6 +18,8 @@ add_message_files(FILES
   FollowCommand.msg
   FollowStatus.msg
   RangeState.msg
+  ReidCandidate.msg
+  ReidResult.msg
   SafetyState.msg
   SelectedTarget.msg
   TaskState.msg
@@ -79,4 +81,5 @@ if(CATKIN_ENABLE_TESTING)
   add_rostest(test/action_task_integration.test)
   add_rostest(test/target_session_gesture.test)
   add_rostest(test/target_lock_pipeline.test)
+  add_rostest(test/reid_reacquisition.test)
 endif()

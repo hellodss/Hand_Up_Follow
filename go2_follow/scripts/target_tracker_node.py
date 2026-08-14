@@ -131,7 +131,8 @@ class TargetTracker:
             and session.state in (
                 TargetSession.STATE_LOCKED,
                 TargetSession.STATE_UNLOCK_PENDING,
-                TargetSession.STATE_COASTING)
+                TargetSession.STATE_COASTING,
+                TargetSession.STATE_REIDENTIFYING)
         )
 
     def on_target_session(self, session):
@@ -148,11 +149,21 @@ class TargetTracker:
             previous_session_id = (
                 self.target_session.session_id
                 if self.target_session is not None else 0)
+            previous_tracker_id = (
+                self.target_session.tracker_id
+                if self.target_session is not None else "")
+            previous_state = (
+                self.target_session.state
+                if self.target_session is not None else TargetSession.STATE_IDLE)
             self.target_session = session
             self.target_session_received_mono = time.monotonic()
             if (not self.session_is_active(session)
                     or session.manager_epoch != previous_epoch
-                    or session.session_id != previous_session_id):
+                    or session.session_id != previous_session_id
+                    or session.tracker_id != previous_tracker_id
+                    or (session.state == TargetSession.STATE_REIDENTIFYING
+                        and previous_state
+                        != TargetSession.STATE_REIDENTIFYING)):
                 self.box = None
                 self.last_seen = None
                 self.confidence = 0.0
@@ -226,10 +237,14 @@ class TargetTracker:
                 return
             candidates = self.candidates(message)
             session = self.current_session_locked(now)
-            if self.target_lock_required and session is None:
+            if (self.target_lock_required
+                    and (session is None
+                         or session.state
+                         == TargetSession.STATE_REIDENTIFYING)):
                 self.box = None
                 self.last_seen = None
-                self.track_id = 0
+                self.track_id = (
+                    session.session_id if session is not None else 0)
                 self.confidence = 0.0
                 self.observation_stamp = rospy.Time(0)
                 self.state = TargetObservation.TARGET_NONE
@@ -361,10 +376,14 @@ class TargetTracker:
         now = time.monotonic()
         with self.lock:
             session = self.current_session_locked(now)
-            if self.target_lock_required and session is None:
+            if (self.target_lock_required
+                    and (session is None
+                         or session.state
+                         == TargetSession.STATE_REIDENTIFYING)):
                 self.box = None
                 self.last_seen = None
-                self.track_id = 0
+                self.track_id = (
+                    session.session_id if session is not None else 0)
                 self.state = TargetObservation.TARGET_NONE
             elif self.last_seen is None or now - self.last_seen >= self.hard:
                 self.box = None

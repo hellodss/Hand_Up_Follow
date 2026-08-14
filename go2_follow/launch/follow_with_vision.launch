@@ -15,6 +15,8 @@
   <arg name="tracker_sync_slop" default="0.05"/>
   <arg name="use_tracking" default="true"/>
   <arg name="use_target_lock" default="true"/>
+  <arg name="use_reid" default="false"/>
+  <arg name="reid_auto_relink" default="false"/>
   <arg name="use_debug" default="true"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
   <arg name="use_action_executor" default="false"/>
@@ -36,6 +38,8 @@
     <arg name="tracker_sync_slop" value="$(arg tracker_sync_slop)"/>
     <arg name="use_tracking" value="$(arg use_tracking)"/>
     <arg name="use_target_lock" value="$(arg use_target_lock)"/>
+    <arg name="use_reid" value="$(arg use_reid)"/>
+    <arg name="reid_auto_relink" value="$(arg reid_auto_relink)"/>
     <arg name="use_debug" value="$(arg use_debug)"/>
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
     <arg name="use_action_executor" value="$(arg use_action_executor)"/>

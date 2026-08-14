@@ -14,6 +14,8 @@
   <arg name="tracker_sync_slop" default="0.05"/>
   <arg name="use_tracking" default="true"/>
   <arg name="use_target_lock" default="true"/>
+  <arg name="use_reid" default="false"/>
+  <arg name="reid_auto_relink" default="false"/>
   <arg name="detections_topic"
        default="$(eval '/yolo/tracking' if arg('use_tracking') else '/yolo/detections')"/>
   <arg name="use_debug" default="true"/>
@@ -65,5 +67,7 @@
     <arg name="use_action_executor" value="$(arg use_action_executor)"/>
     <arg name="action_backend" value="$(arg action_backend)"/>
     <arg name="use_target_lock" value="$(arg use_target_lock)"/>
+    <arg name="use_reid" value="$(arg use_reid)"/>
+    <arg name="reid_auto_relink" value="$(arg reid_auto_relink)"/>
   </include>
 </launch>

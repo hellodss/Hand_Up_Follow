@@ -1,19 +1,26 @@
-# Go2 跟随系统架构与第一阶段目标会话
+# Go2 跟随系统架构、目标会话与可选 ReID 协议
 
 系统使用一条长期主干，通过配置选择 <code>visual_range</code> 或
 <code>uwb_primary</code> 策略。第一阶段在两种策略共用的视觉链前增加
-Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。
+Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。第二阶段在
+不改变默认行为的前提下增加可选 ReID proposal/reacquisition 协议和全局停车屏障。
 
-> 当前状态（2026-08-14）：**第一阶段软件与 Jetson 感知链验收已完成**。工作区全量编译通过，
-> 8 个 rostest 入口串行通过（`catkin_test_results`：16 tests、0 errors、0 failures）；
+> 当前状态（2026-08-14）：**第一阶段感知/会话链与第二阶段 ReID 协议、安全门控均已完成软件验收**。
+> Jetson 工作区全量编译通过，9 个 rostest 入口串行全量通过（`catkin_test_results`：
+> 18 tests、0 errors、0 failures）；一次 ACTION 集成测试瞬态失败时系统保持 fail-closed，随后该用例
+> 单独重跑和完整全量重跑均通过。
 > Pose TensorRT engine 已实际加载，真实相机下 `/yolo/tracking` 与 `/follow/tracker_image` 约 30 Hz，
 > 并观测到 opaque ByteTrack ID、Pose 关键点、手势 `LOCKED` 会话及授权目标。验证期间
 > `armed=false`，决策层可请求转向但实际 `/cmd_vel` 持续为零。
 >
+> ReID 验收使用协议级 mock backend，覆盖重放、乱序、上下文变化、多帧确认、重新绑定和全局停车；
+> 仓库目前**没有真实 ReID backend、OSNet 模型或外观 embedding 推理**，因此不能声称已经完成真实人物
+> 身份重识别。真实 OSNet backend 是下一增量。
+>
 > 这不代表 Go2 底盘物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
 > 真实底盘前还必须选择并标定测距传感器、完成底盘适配器/硬件 watchdog 和受控场地测试。
 
-## 第一阶段数据流
+## 数据流
 
 ~~~mermaid
 flowchart LR
@@ -25,6 +32,9 @@ flowchart LR
   TRACK -->|"/follow/target_observation"| LOC["target_localization"]
   RANGE["RangeState<br/>当前 constant 仅测试"] --> LOC
   LOC -->|"/follow/visual_candidate<br/>未授权候选"| SESSION
+  BYTE -.->|"精确检测源帧"| REID["可选外部 ReID backend<br/>当前尚未实现"]
+  SESSION -.->|"TargetSession 上下文"| REID
+  REID -.->|"/follow/reid_result<br/>仅身份提案"| SESSION
   SESSION -->|"/follow/visual_target<br/>已授权目标"| BM["behavior_manager"]
   SESSION -->|已授权目标| TASK["task_manager<br/>uwb_primary 显式任务"]
   UWB["UwbState"] --> ADAPTER["uwb_target_adapter"]
@@ -66,8 +76,9 @@ Master/网络访问，避免额外节点绕过会话管理器直接伪造权威�
 
 ~~~text
 IDLE → LOCK_PENDING → LOCKED ↔ COASTING
-                         ↓
-                  UNLOCK_PENDING → RELEASED → IDLE
+                         ├→ UNLOCK_PENDING → RELEASED → IDLE
+                         └→ REIDENTIFYING ──确认重关联──→ LOCKED
+                                  └──超时/后端或上下文失效──→ RELEASED
 ~~~
 
 | 状态 | 含义 | 是否有视觉运动授权 |
@@ -77,6 +88,7 @@ IDLE → LOCK_PENDING → LOCKED ↔ COASTING
 | <code>LOCKED</code> | 已绑定一个 ByteTrack opaque ID | 是 |
 | <code>UNLOCK_PENDING</code> | 已看到双手手势，正在确认解锁 | **否，进入该状态立即撤销运动** |
 | <code>COASTING</code> | 同一 ID 短暂漏检，仍保留会话 | 仅在运动目标源仍新鲜时有限衰减 |
+| <code>REIDENTIFYING</code> | 原 tracker ID 硬丢失后等待可选 ReID 身份提案 | **否，全局停车** |
 | <code>RELEASED</code> | 会话已释放，短暂保留诊断状态 | 否 |
 
 锁定要求同一个人只举左手或只举右手，持续至少 **0.8 s 且 8 帧**。双手持续至少
@@ -119,6 +131,48 @@ ByteTrack 是基于运动与框匹配的多目标跟踪器，**不是 ReID，也
 长遮挡或外观相似时仍可能发生 ID switch。epoch 前缀只能防止 tracking_node 重启后的数值 ID
 碰撞，不能解决身份识别问题。
 
+## 第二阶段：可选 ReID proposal/reacquisition 协议
+
+第二阶段实现的是 **ReID 提案协议、权威校验和安全状态机**，不是 ReID 神经网络本身。预期流程为：
+
+~~~text
+相机/检测 + 当前 TargetSession 上下文
+  → 外部 ReID backend（仓库当前未实现）
+  → /follow/reid_result 身份提案
+  → target_session_manager 校验上下文、精确源帧和多帧证据
+  → 可选重新绑定 tracker_id
+  → 等待严格晚于重关联源帧的新定位候选后才恢复运动授权
+~~~
+
+`ReidResult` 不是授权消息。每个结果必须同时绑定：随机非零 `reid_epoch`、当前
+`manager_epoch + session_id + revision`、`gallery_revision`、`model_fingerprint`、
+`enrolled_tracker_id`，以及 backend 实际处理的 `detection_header`。会话管理器只接受 frame、时间戳、
+新鲜度和 source/result skew 合法的递增消息；源检测帧必须仍在管理器的精确缓存中，每个候选
+tracker ID 也必须真实存在于该帧。旧 epoch、旧会话/revision、旧 gallery/model、缓存外来源、重复或
+回退源帧都会被拒绝。搜索期间 backend、模型、gallery 或 enrollment 上下文改变会直接释放会话，
+不能把新上下文静默拼接到旧身份确认上。
+
+默认阈值先以 `quality >= 0.40` 筛选候选。有至少两个合格候选时，第一名必须满足
+`similarity >= 0.82` 且相对第二名 `margin >= 0.08`；只有一个合格候选时使用更严格的
+`similarity >= 0.90`。重新绑定还要求同一 tracker ID 来自 **3 个独立、严格递增的源检测帧**，
+源时间跨度至少 0.20 s，任意相邻帧间隔不超过 0.30 s。低分、低质量、低 margin、空候选和单帧
+诊断都不能授予运动。确认后管理器先发布无效目标并丢弃旧 bbox；即使 tracker ID 已更新，也必须
+收到严格晚于最后 ReID 源帧、同时受最新检测水位约束的新视觉定位，才能重新发布授权目标。
+
+进入 `REIDENTIFYING` 会立即撤销 `/follow/visual_target`，tracker 清空旧观察，行为管理器同时锁止
+视觉和 UWB 选择，控制链持续停车。该 inhibit 只允许同一 `manager_epoch + session_id` 的更高
+revision 权威非 REIDENTIFYING 状态清除；乱序、相同 revision 冲突、跨 epoch 消息或 manager
+失联都不能自行恢复运动。因此 backend 延迟、崩溃或恶意重放的结果是保持停车或释放会话，而不是
+换人继续移动。
+
+所有生产配置都默认 `reid_enabled: false`、`reid_auto_relink: false`，所有 launch 入口对应默认
+`use_reid:=false`、`reid_auto_relink:=false`。前者关闭时，
+目标硬丢失仍完全保持第一阶段的直接 RELEASED 行为；只打开 `use_reid` 时可以观察 proposal 诊断，
+但不会自动改变 tracker 绑定。自动重关联必须再显式打开 `reid_auto_relink`。当前仓库没有启动 ReID
+backend 的 launch 节点，也没有 OSNet 权重、embedding gallery 持久化或 TensorRT engine；下一增量
+是实现并独立验证真实 OSNet backend，在完成模型精度、性能和真实多人遮挡测试前不得把协议 mock
+结果描述为真实身份识别。
+
 ## Launch 结构
 
 ~~~text
@@ -144,7 +198,8 @@ visual_range_follow.launch
 
 生产相机入口默认 <code>use_tracking:=true use_target_lock:=true</code>。低层
 <code>follow.launch</code> 为兼容逻辑测试仍默认关闭 target lock，不能把该默认值当作真机部署建议。
-<code>follow_with_vision.launch</code> 是旧命令兼容别名。
+<code>follow_with_vision.launch</code> 是旧命令兼容别名。ReID 的两个开关在所有入口都默认关闭；launch
+只把开关传给会话管理器，不会启动仓库中不存在的 backend。
 
 视觉主导入口：
 
@@ -229,7 +284,9 @@ rosservice call /follow/set_armed "data: false"
 ## 接口和行为
 
 - `TargetSession`：会话权威心跳，携带 manager_epoch、session_id、revision、opaque tracker ID、
-  手势和 LOCKED/COASTING/RELEASED 等状态。
+  手势、LOCKED/COASTING/REIDENTIFYING/RELEASED 状态和只读 ReID 诊断。
+- `ReidCandidate`：backend 对精确检测帧中某个 tracker ID 的 similarity/quality 提案，不是授权。
+- `ReidResult`：绑定 backend epoch、会话三元组、gallery/model/enrollment 和检测源帧的提案 envelope。
 - `ReleaseTargetSession`：按当前非零 session_id 人工释放目标；错误或旧 ID 不影响当前会话。
 - `TargetObservation`：tracker 输出方位、置信度及 TRACKED/COASTING/NONE。
 - `RangeState`：UWB、深度相机、雷达或测试常量提供距离。
@@ -351,14 +408,24 @@ IDLE=0, FOLLOW=1, APPROACH=2, HOLD=3, ACTION=4
 `no_valid_target`、`hold` 和 `action`。`mode_name`、`selected_source_name` 与
 `task_state_name` 提供可直接阅读的状态名称。
 
-功能在短期分支开发。第一阶段的相机、Pose engine、ByteTrack、手势时序、授权门控与 ROS 停车测试
-已经通过；经用户界面验收后再提交并推送 GitHub，最后合并回 `main`。真实测距、Go2 底盘接口和
-物理停车距离属于后续硬件阶段，不能用本次软件验收替代。
+## Jetson 软件回归与硬件边界
+
+Jetson 已完成工作区全量编译和 9 个 rostest 入口的串行全量回归：`catkin_test_results` 为
+18 tests、0 errors、0 failures。新增 ReID 回归使用 mock backend，覆盖默认关闭的第一阶段兼容行为、
+协议重放/乱序、epoch/session/revision 与 gallery/model 变化、缓存源帧、阈值/margin、三帧确认、
+REIDENTIFYING 全局停车、旧 candidate 屏障、重关联后新定位恢复，以及 backend/search timeout。
+一次 ACTION 集成用例曾瞬态失败，但当次行为保持 fail-closed；随后该用例 standalone 重跑和完整
+全量重跑均通过。该记录说明最终软件回归结果，不应被解释为真实 ReID 或物理动作验收。
+
+第一阶段相机、Pose engine、ByteTrack、手势时序和授权门控已经通过真实相机观察；第二阶段通过的是
+协议与安全状态机。仓库仍使用 constant range 测试距离，且没有真实 Go2 底盘适配器、机器人侧
+watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地逐项完成，不能用 18 个软件测试替代。
 
 ## 协议迁移与当前限制
 
 现有任务/动作层包含 `TaskState`、`TaskTarget`、`SafetyState`、`ActionStatus` 和任务服务；
-第一阶段目标会话又新增 `TargetSession` 与 `ReleaseTargetSession`，并修改跟踪、定位和 launch 接线。
+目标会话与第二阶段协议又新增 `TargetSession`、`ReidCandidate`、`ReidResult` 与
+`ReleaseTargetSession`，并修改跟踪、定位、行为和 launch 接线。
 部署时
 必须停止全部旧节点、清理并重新编译整个工作区，同时升级所有外部生产者、消费者和服务客户端。
 旧的 Trigger 客户端不能调用自定义服务，使用旧 `FollowStatus` 或旧任务目标类型的 rosbag 也不能
@@ -375,7 +442,8 @@ TF 只用于显示和调试：localizer 发布 `base_link → visual_candidate`�
 显式 start 只使用“当前手势会话授权的视觉目标”，并不证明人的真实身份。0.7 s 运动目标超时不会
 改变 session_id；同一 opaque ByteTrack ID 在 2 s 内恢复时可继续原会话。超过 2 s 会话释放后，
 必须通过新手势产生新 session_id。目标会话与任务层都会拒绝异常位置跳变，但遮挡、目标交叉时的
-框匹配连续性仍不等于 ReID。需要身份保证时仍应接入独立身份模块。`session_id` 和 `task_id`
+框匹配连续性仍不等于真实身份 ReID。第二阶段只定义并验证了如何安全消费外部身份提案；在真实
+OSNet backend、模型、gallery 和现场精度测试完成前仍不提供身份保证。`session_id` 和 `task_id`
 都只用于各自权威进程内的防串线，不应当作永久身份或跨重启数据库主键。
 
 ## ACTION 执行器与一次性语义
