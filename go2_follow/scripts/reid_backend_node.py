@@ -3,9 +3,10 @@
 
 This node is deliberately outside the motion-authority path.  Its only output
 is ``ReidResult``; it never arms the controller and never publishes a target or
-velocity.  An image/detection pair is processed only after both messages have
-the exact same Header *and* the target-session authority has acknowledged that
-exact detection Header.
+velocity.  An image/detection pair is processed only when both messages carry
+the same source stamp and frame ID; their publisher-local Header.seq values may
+legitimately differ.  The target-session authority must then acknowledge the
+DetectionArray's complete Header before that frame can be processed.
 """
 
 import copy
@@ -358,9 +359,17 @@ class ReidBackendNode:
         return (int(header.seq), str(header.frame_id),
                 int(header.stamp.to_nsec()))
 
-    @classmethod
-    def headers_equal(cls, first, second):
-        return cls.header_key(first) == cls.header_key(second)
+    @staticmethod
+    def source_headers_equal(first, second):
+        # ROS publishers own Header.seq.  Relaying the same camera sample
+        # through a different topic therefore preserves frame_id + stamp but
+        # legitimately gives the Image and DetectionArray different seq
+        # values.  Use the measurement identity shared across topics here;
+        # the tracking/session/result authority chain still uses header_key(),
+        # including seq, after the DetectionArray has been accepted.
+        return (
+            str(first.frame_id) == str(second.frame_id)
+            and first.stamp == second.stamp)
 
     @staticmethod
     def next_revision(value):
@@ -392,10 +401,11 @@ class ReidBackendNode:
     def on_synchronized(self, image, detections):
         now_ros = rospy.Time.now()
         now_mono = time.monotonic()
-        if (not self.headers_equal(image.header, detections.header)
+        if (not self.source_headers_equal(image.header, detections.header)
                 or not self._valid_source_header(detections.header, now_ros)):
             rospy.logwarn_throttle(
-                5.0, "ReID rejected non-identical or stale image/detection headers")
+                5.0, "ReID rejected mismatched or stale image/detection "
+                "source stamp/frame")
             return
         with self.lock:
             if self.shutdown_requested:

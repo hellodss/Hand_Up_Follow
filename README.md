@@ -12,12 +12,13 @@ Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉�
 > 证据才会进入 ACTION。
 > Pose TensorRT engine 已实际加载，真实相机下 `/yolo/tracking` 与 `/follow/tracker_image` 约 30 Hz，
 > 并观测到 opaque ByteTrack ID、Pose 关键点、手势 `LOCKED` 会话及授权目标。验证期间
-> `armed=false`，决策层可请求转向但实际 `/cmd_vel` 持续为零。
+> `armed=false`，控制输出重映射到 `/follow/test_cmd_vel` 且持续为零，真实 `/cmd_vel` 无发布者。
 >
 > 仓库已提供 OpenCV-DNN CPU ReID backend、可复现的 OSNet-x0.25 MSMT17 模型供应链和严格模型
 > SHA-256 校验；模型已在 Jetson 上完成 PyTorch/OpenCV 一致性及真实 ONNX 推理验证。默认仍为
-> `use_reid=false`、`reid_observe_only=true`、`reid_auto_relink=false`：当前完成的是安全接线与分数观察，
-> **尚未完成真人正负样本阈值标定，也不提供生物身份或永久身份保证**。
+> `use_reid=false`、`reid_observe_only=true`、`reid_auto_relink=false`。隔离实验已采集一段本人和一位旁人的
+> 初步分数，并在 `armed=false`、测试速度话题下连续完成 4 次同会话自动重关联；但这不是充分标定，
+> **仍缺少多人同框、相似衣服、遮挡和不同光照的标注样本，也不提供生物身份或永久身份保证**。
 >
 > 这不代表 Go2 底盘物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
 > 真实底盘前还必须选择并标定测距传感器、完成底盘适配器/硬件 watchdog 和受控场地测试。
@@ -34,7 +35,7 @@ flowchart LR
   TRACK -->|"/follow/target_observation"| LOC["target_localization"]
   RANGE["RangeState<br/>当前 constant 仅测试"] --> LOC
   LOC -->|"/follow/visual_candidate<br/>未授权候选"| SESSION
-  BYTE -.->|"精确 Image + Detection Header"| REID["reid_backend_node<br/>OSNet / OpenCV-DNN CPU"]
+  BYTE -.->|"同源 stamp + frame_id"| REID["reid_backend_node<br/>OSNet / OpenCV-DNN CPU"]
   SESSION -.->|"TargetSession 上下文"| REID
   REID -.->|"/follow/reid_result<br/>仅身份提案"| SESSION
   SESSION -->|"/follow/visual_target<br/>已授权目标"| BM["behavior_manager"]
@@ -155,9 +156,9 @@ tracker ID 也必须真实存在于该帧。旧 epoch、旧会话/revision、旧
 不能把新上下文静默拼接到旧身份确认上。
 
 默认阈值先以 `quality >= 0.40` 筛选候选。有至少两个合格候选时，第一名必须满足
-`similarity >= 0.82` 且相对第二名 `margin >= 0.08`；只有一个合格候选时使用更严格的
-`similarity >= 0.90`。重新绑定还要求同一 tracker ID 来自 **3 个独立、严格递增的源检测帧**，
-源时间跨度至少 0.20 s，任意相邻帧间隔不超过 0.30 s。低分、低质量、低 margin、空候选和单帧
+`similarity >= 0.82` 且相对第二名 `margin >= 0.10`；只有一个合格候选时同样要求
+`similarity >= 0.82`。重新绑定还要求同一 tracker ID 来自 **5 个独立、严格递增的源检测帧**，
+源时间跨度至少 0.30 s，任意相邻帧间隔不超过 0.30 s。低分、低质量、低 margin、空候选和单帧
 诊断都不能授予运动。确认后管理器先发布无效目标并丢弃旧 bbox；即使 tracker ID 已更新，也必须
 收到严格晚于最后 ReID 源帧、同时受最新检测水位约束的新视觉定位，才能重新发布授权目标。
 
@@ -169,8 +170,9 @@ revision 权威非 REIDENTIFYING 状态清除；乱序、相同 revision 冲突�
 
 `reid_backend_node` 只订阅图像、ByteTrack 结果和 TargetSession，只发布 `/follow/reid_result`；它不发布
 目标或速度，也不调用 armed 服务。LOCKED/COASTING 期间仅从当前授权 tracker 低频建立 gallery，进入
-REIDENTIFYING 后冻结 gallery 并比较候选余弦相似度。Image 与 DetectionArray 必须具有完全一致的
-`seq + stamp + frame_id`，backend 还必须等待会话管理器回显同一个检测 Header，才会处理该帧。
+REIDENTIFYING 后冻结 gallery 并比较候选余弦相似度。跨 Image 与 DetectionArray 话题以完全一致的
+`stamp + frame_id` 标识同一测量；ROS publisher 各自维护的 `seq` 允许不同。进入检测权威链后，
+backend 仍必须等待会话管理器回显 DetectionArray 的完整 `seq + stamp + frame_id`，才会处理该帧。
 模型文件缺失、SHA 不符、输出维度/有限性错误、authority 变化、推理故障或超过每帧候选上限都会
 fail-closed；候选超限时整帧返回空提案，不能把截断后的集合误当作完整 runner-up 集合。
 
@@ -178,8 +180,10 @@ fail-closed；候选超限时整帧返回空提案，不能把截断后的集合
 入口对应默认 `use_reid:=false`、`reid_auto_relink:=false`、`reid_observe_only:=true`。前者关闭时，
 目标硬丢失仍完全保持第一阶段的直接 RELEASED 行为；只打开 `use_reid` 时可以观察 proposal 诊断，
 但 observe-only 会把所有候选质量强制置零，不能改变 tracker 绑定。自动重关联必须同时显式设置
-`reid_observe_only:=false reid_auto_relink:=true`；在真人正负样本、相似衣服和多人遮挡阈值标定完成前
-禁止打开这两个运动相关门。gallery 只存在于当前进程内，不跨重启恢复。
+`reid_observe_only:=false reid_auto_relink:=true`；在更完整的真人正负样本、相似衣服和多人遮挡阈值标定
+完成前禁止用于真实底盘。gallery 只存在于当前进程内，不跨重启恢复；backend 只保留内存中的数值
+embedding，不保存人物裁剪图或原始相机图像。只有显式启动 rosbag、截图或外部日志工具时才会产生
+相应图像文件。
 
 ## Launch 结构
 
@@ -443,16 +447,18 @@ IDLE=0, FOLLOW=1, APPROACH=2, HOLD=3, ACTION=4
 
 Jetson 已完成工作区全量编译和 10 个 rostest 入口的串行全量回归：`catkin_test_results` 为
 20 tests、0 errors、0 failures。ReID 回归覆盖默认关闭的第一阶段兼容行为、
-协议重放/乱序、epoch/session/revision 与 gallery/model 变化、缓存源帧、阈值/margin、三帧确认、
-完整 Header（含 forged seq）、候选上限、observe-only、模型 SHA、REIDENTIFYING 全局停车、旧 candidate
+协议重放/乱序、epoch/session/revision 与 gallery/model 变化、缓存源帧、阈值/margin、五帧确认、
+检测权威链完整 Header（含 forged seq）、跨话题 seq 差异、候选上限、observe-only、模型 SHA、
+REIDENTIFYING 全局停车、旧 candidate
 屏障、重关联后新定位恢复，以及 backend/search timeout。真实固定哈希 ONNX 另在 Jetson 上完成加载、
 有限 512 维单位向量和 CPU 延迟冒烟。该记录说明软件与模型运行时验收结果，不应被解释为真人身份
 精度或物理动作验收。
 
 第一阶段相机、Pose engine、ByteTrack、手势时序和授权门控已经通过真实相机观察；第二阶段已完成
-协议、后端和模型运行时，但真人同人/异人、相似衣服、遮挡和光照数据尚未标定。仓库仍使用 constant
-range 测试距离，且没有真实 Go2 底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项
-必须在受控场地逐项完成，不能用 20 个软件测试替代。
+协议、后端和模型运行时，并完成一次本人/一位旁人的初步分数采样及 4 次隔离自动重关联。该样本量
+仍不足以标定多人同框、相似衣服、遮挡和光照下的误关联率。仓库仍使用 constant range 测试距离，
+且没有真实 Go2 底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
+逐项完成，不能用 20 个软件测试替代。
 
 ## 协议迁移与当前限制
 

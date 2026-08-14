@@ -454,13 +454,62 @@ class ReidBackendTest(unittest.TestCase):
             self.assertEqual(
                 self.backend.latest_session.tracker_id, "owner-7")
 
-        # TimeSynchronizer may match equal stamps, but full Header mismatch is
-        # rejected: neither a different frame nor a different seq can acquire
-        # identity authority.
+        # Image and detector topics have independent ROS publishers, so seq is
+        # transport-local metadata and normally differs even for the same
+        # source frame.  Equal stamp+frame must still be accepted, while the
+        # authoritative/result detection_header retains the detector's seq.
+        # Advance only the image publisher's transport-local sequence.  ROS
+        # rewrites a top-level Header.seq while serializing, so merely editing
+        # the message field would not prove that two publishers can disagree.
+        sacrificial_image_header = Header()
+        sacrificial_image_header.stamp = rospy.Time.now()
+        sacrificial_image_header.frame_id = self.harness.CAMERA_FRAME
+        self.harness.image_publisher.publish(
+            self.harness.image_message(
+                sacrificial_image_header, [owner]))
+        rospy.sleep(0.03)
+
+        sequence_header = self.harness.fresh_header()
+        sequence_session = self.harness.session_message(
+            sequence_header, 101, 11, 7,
+            TargetSession.STATE_LOCKED, "owner-7")
+        self.harness.image_publisher.publish(
+            self.harness.image_message(sequence_header, [owner]))
+        self.harness.detection_publisher.publish(
+            self.harness.detection_message(
+                sequence_header, [copy.deepcopy(owner)]))
+        rospy.sleep(0.015)
+        self.harness.session_publisher.publish(sequence_session)
+        sequence_result = self.harness.wait_result(sequence_header)
+        self.assertEqual(
+            sequence_result.detection_header.seq, sequence_header.seq)
+        self.assertEqual(
+            sequence_result.detection_header.stamp, sequence_header.stamp)
+        self.assertEqual(
+            sequence_result.detection_header.frame_id,
+            sequence_header.frame_id)
+        with self.backend.lock:
+            _received, accepted_image, accepted_detections = (
+                self.backend.pending[
+                    self.backend.header_key(
+                        sequence_result.detection_header)])
+            self.assertNotEqual(
+                accepted_image.header.seq,
+                accepted_detections.header.seq)
+            self.assertEqual(
+                accepted_image.header.stamp,
+                accepted_detections.header.stamp)
+            self.assertEqual(
+                accepted_image.header.frame_id,
+                accepted_detections.header.frame_id)
+        search_gallery_revision = sequence_result.gallery_revision
+
+        # Equal stamps can be synchronized, but a different coordinate frame
+        # is a different source domain and must be rejected even when seq is
+        # identical.
         rejected_header = self.harness.fresh_header()
         image_header = copy.deepcopy(rejected_header)
         image_header.frame_id = "wrong_camera"
-        image_header.seq += 50
         rejected_session = self.harness.session_message(
             rejected_header, 101, 11, 7,
             TargetSession.STATE_LOCKED, "owner-7")
@@ -474,6 +523,27 @@ class ReidBackendTest(unittest.TestCase):
                 rejected_header, [copy.deepcopy(owner)]))
         self.harness.assert_no_result(
             rejected_header, after=started)
+
+        # Conversely, the same frame name and seq do not make different
+        # timestamps one observation.  Exact-time synchronization must not
+        # combine them or produce a result for the acknowledged detection.
+        stamp_header = self.harness.fresh_header()
+        stamp_image_header = copy.deepcopy(stamp_header)
+        stamp_image_header.stamp += rospy.Duration.from_sec(0.001)
+        stamp_session = self.harness.session_message(
+            stamp_header, 101, 11, 7,
+            TargetSession.STATE_LOCKED, "owner-7")
+        stamp_started = time.monotonic()
+        self.harness.session_publisher.publish(stamp_session)
+        self.harness.image_publisher.publish(
+            self.harness.image_message(
+                stamp_header, [owner],
+                header_override=stamp_image_header))
+        self.harness.detection_publisher.publish(
+            self.harness.detection_message(
+                stamp_header, [copy.deepcopy(owner)]))
+        self.harness.assert_no_result(
+            stamp_header, after=stamp_started)
 
         # REIDENTIFYING freezes the existing gallery.  The same appearance
         # under a new tracker ID must be the top candidate; an orthogonal

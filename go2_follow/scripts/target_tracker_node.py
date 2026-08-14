@@ -83,6 +83,7 @@ class TargetTracker:
         self.latest_image = None
         self.bridge = CvBridge()
         self.lock = threading.Lock()
+        self.shutdown_requested = False
         self.publisher = rospy.Publisher("follow/target_observation", TargetObservation, queue_size=1)
         self.subscriber = rospy.Subscriber("yolo/detections", DetectionArray, self.on_detection, queue_size=1)
         self.session_subscriber = rospy.Subscriber(
@@ -92,6 +93,12 @@ class TargetTracker:
             "camera/image_raw", Image, self.on_image, queue_size=1, buff_size=2**24)
         self.image_publisher = rospy.Publisher("follow/tracker_image", Image, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
+        rospy.on_shutdown(self.shutdown)
+
+    def shutdown(self):
+        with self.lock:
+            self.shutdown_requested = True
+        self.timer.shutdown()
 
     def on_image(self, message):
         if not self.publish_tracker_image or self.image_publisher.get_num_connections() == 0:
@@ -373,8 +380,12 @@ class TargetTracker:
         self.image_publisher.publish(output)
 
     def on_timer(self, _event):
+        if rospy.is_shutdown():
+            return
         now = time.monotonic()
         with self.lock:
+            if self.shutdown_requested:
+                return
             session = self.current_session_locked(now)
             if (self.target_lock_required
                     and (session is None
@@ -407,7 +418,15 @@ class TargetTracker:
                 # Image u grows right, while REP-103 base_link y grows left.
                 message.bearing = -math.atan(math.tan(self.fov / 2.0) * 2.0 * (message.center_x - self.width / 2.0) / self.width)
                 message.confidence = self.confidence
-        self.publisher.publish(message)
+        if self.shutdown_requested or rospy.is_shutdown():
+            return
+        try:
+            self.publisher.publish(message)
+        except rospy.ROSException:
+            # Publisher teardown can race with a timer callback that already
+            # left the state lock. Live publisher failures must remain visible.
+            if not (self.shutdown_requested or rospy.is_shutdown()):
+                raise
 
 
 def main():

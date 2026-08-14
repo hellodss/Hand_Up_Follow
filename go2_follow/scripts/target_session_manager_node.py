@@ -111,15 +111,15 @@ class TargetSessionManager:
         self.reid_match_threshold = float(
             rospy.get_param("~reid_match_threshold", 0.82))
         self.reid_single_candidate_threshold = float(
-            rospy.get_param("~reid_single_candidate_threshold", 0.90))
+            rospy.get_param("~reid_single_candidate_threshold", 0.82))
         self.reid_margin_threshold = max(
-            float(rospy.get_param("~reid_margin_threshold", 0.08)), 0.0)
+            float(rospy.get_param("~reid_margin_threshold", 0.10)), 0.0)
         self.reid_min_quality = float(
             rospy.get_param("~reid_min_quality", 0.40))
         self.reid_confirm_frames = max(
-            int(rospy.get_param("~reid_confirm_frames", 3)), 1)
+            int(rospy.get_param("~reid_confirm_frames", 5)), 1)
         self.reid_confirm_time = max(
-            float(rospy.get_param("~reid_confirm_time", 0.20)), 0.0)
+            float(rospy.get_param("~reid_confirm_time", 0.30)), 0.0)
         self.reid_candidate_gap_timeout = max(
             float(rospy.get_param("~reid_candidate_gap_timeout", 0.30)),
             0.01)

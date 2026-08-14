@@ -31,11 +31,11 @@
          search budget; a dedicated final case still verifies the timeout. -->
     <param name="reid_search_timeout" value="25.00"/>
     <param name="reid_match_threshold" value="0.82"/>
-    <param name="reid_single_candidate_threshold" value="0.90"/>
-    <param name="reid_margin_threshold" value="0.08"/>
+    <param name="reid_single_candidate_threshold" value="0.82"/>
+    <param name="reid_margin_threshold" value="0.10"/>
     <param name="reid_min_quality" value="0.40"/>
-    <param name="reid_confirm_frames" value="3"/>
-    <param name="reid_confirm_time" value="0.20"/>
+    <param name="reid_confirm_frames" value="5"/>
+    <param name="reid_confirm_time" value="0.30"/>
     <!-- Test-only scheduling allowance: this black-box test serializes each
          detection ACK and ReID-result ACK.  Production configs remain 0.30 s
          and receive frames continuously from one backend pipeline. -->

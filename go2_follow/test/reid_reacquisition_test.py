@@ -850,8 +850,8 @@ class ReidReacquisitionHarness:
         relink_started = time.monotonic()
         # Source time, not callback wall time, defines both confirmation
         # duration and candidate continuity.  Publish every frame with a fresh
-        # real timestamp, after ROS time has advanced by at least 100 ms.  Three
-        # frames therefore span >=200 ms.  Per-frame ACK serialization may make
+        # real timestamp, after ROS time has advanced by at least 100 ms.  Five
+        # frames therefore span >=400 ms.  Per-frame ACK serialization may make
         # a gap larger than 100 ms on Jetson, but it must remain within this
         # launch's explicit 800 ms test budget.  Do not synthesize stamps here:
         # this test shares one monotonic source watermark with all of the
@@ -859,7 +859,7 @@ class ReidReacquisitionHarness:
         evidence_interval = 0.10
         relink_at = None
         relinked = None
-        for expected_frames in (1, 2, 3):
+        for expected_frames in (1, 2, 3, 4, 5):
             if expected_frames > 1:
                 self.wait_until(
                     lambda: (
@@ -878,7 +878,7 @@ class ReidReacquisitionHarness:
                 candidates=candidates_good, reid_epoch=701,
                 gallery_revision=11, model="rostest-reid-v1",
                 enrolled_tracker_id=old_id)
-            if expected_frames < 3:
+            if expected_frames < 5:
                 self.wait_event(
                     "session",
                     lambda message, count=expected_frames: (
@@ -895,14 +895,14 @@ class ReidReacquisitionHarness:
                     result_at)
                 self.require_no_relink(
                     ready.session_id, old_id, relink_started,
-                    "fewer than three independent frames")
+                    "fewer than five independent frames")
             else:
                 relink_at, relinked = self.wait_session(
                     TargetSession.STATE_LOCKED, result_at, 0.7,
                     lambda message: (
                         message.session_id == ready.session_id
                         and message.tracker_id == new_id),
-                    "third independent ReID frame did not relink")
+                    "fifth independent ReID frame did not relink")
 
         source_duration = (
             evidence_headers[-1].stamp - evidence_headers[0].stamp).to_sec()
@@ -910,7 +910,7 @@ class ReidReacquisitionHarness:
             (evidence_headers[index].stamp
              - evidence_headers[index - 1].stamp).to_sec()
             for index in range(1, len(evidence_headers))]
-        self.require(source_duration >= 0.20,
+        self.require(source_duration >= 0.30,
                      "ReID confirmation source duration was too short")
         self.require(all(0.0 < gap <= 0.80 for gap in source_gaps),
                      "ReID evidence violated candidate gap: %r" % source_gaps)

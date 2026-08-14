@@ -170,10 +170,12 @@ class TargetSessionGestureHarness:
         detection.keypoints.data = points
         return detection
 
-    def make_candidate(self, session_id, valid=True, x=1.8, y=0.15):
+    def make_candidate(self, session_id, valid=True, x=1.8, y=0.15,
+                       source_stamp=None):
         target = TrackedTarget()
         target.header.stamp = (
-            self.last_tracking_stamp
+            source_stamp if source_stamp is not None
+            else self.last_tracking_stamp
             if self.last_tracking_stamp != rospy.Time(0) else rospy.Time.now())
         target.header.frame_id = "base_link"
         target.track_id = session_id
@@ -216,12 +218,14 @@ class TargetSessionGestureHarness:
         return started, last_stamp
 
     def publish_candidate_for(self, duration, session_id, valid=True,
-                              x=1.8, y=0.15):
+                              x=1.8, y=0.15, source_stamp=None):
         started = time.monotonic()
         deadline = started + duration
         while time.monotonic() < deadline and not rospy.is_shutdown():
             self.candidate_pub.publish(
-                self.make_candidate(session_id, valid=valid, x=x, y=y))
+                self.make_candidate(
+                    session_id, valid=valid, x=x, y=y,
+                    source_stamp=source_stamp))
             rospy.sleep(self.FRAME_PERIOD)
         return started
 
@@ -250,6 +254,37 @@ class TargetSessionGestureHarness:
                              and message.session_id != 0),
             1.0, "gesture did not lock tracker %r" % tracker_id, started)
         return locked
+
+    def authorize_locked_candidate(self, locked, label, x=1.8, y=0.15):
+        """Publish a candidate only after its exact detection is authoritative.
+
+        DetectionArray and TrackedTarget are separate ROS topics.  Publishing
+        both back-to-back can legitimately deliver the candidate first; the
+        manager must reject that unbound message.  Waiting for the exact
+        detection_header ACK tests the production contract without relying on
+        callback scheduling order.
+        """
+        session_id = int(locked.session_id)
+        detection_started, source_stamp = self.publish_tracking_for(
+            0.10, [self.make_detection(locked.tracker_id, "none")])
+        self.wait_for_session(
+            lambda message: (
+                message.state == TargetSession.STATE_LOCKED
+                and message.active
+                and message.session_id == session_id
+                and message.tracker_id == locked.tracker_id
+                and message.detection_header.stamp == source_stamp),
+            0.5, "%s detection was not acknowledged" % label,
+            detection_started)
+        candidate_started = self.publish_candidate_for(
+            0.12, session_id, x=x, y=y, source_stamp=source_stamp)
+        return self.wait_for_target(
+            lambda target: (
+                target.valid
+                and target.track_id == session_id
+                and target.state == TrackedTarget.STATE_TRACKED),
+            0.5, "%s candidate was not authorized" % label,
+            candidate_started)
 
     def exercise_invalid_inputs(self):
         cases = [
@@ -391,22 +426,25 @@ class TargetSessionGestureHarness:
         mismatch = (session_id % 4294967295) + 1
         if mismatch == session_id:
             mismatch = 1
-        mismatch_started, _ = self.publish_tracking_for(
-            0.10, [self.make_detection(locked.tracker_id, "none")],
-            candidate_session=mismatch)
-        self.wait_for_target(
-            lambda target: not target.valid,
-            0.5, "mismatched candidate was not rejected", mismatch_started)
+        mismatch_started, mismatch_stamp = self.publish_tracking_for(
+            0.10, [self.make_detection(locked.tracker_id, "none")])
+        self.wait_for_session(
+            lambda message: (
+                message.state == TargetSession.STATE_LOCKED
+                and message.session_id == session_id
+                and message.detection_header.stamp == mismatch_stamp),
+            0.5, "mismatch detection was not acknowledged", mismatch_started)
+        mismatch_candidate_started = self.publish_candidate_for(
+            0.10, mismatch, source_stamp=mismatch_stamp)
+        rospy.sleep(0.05)
+        self.require(
+            not self.target_matches(
+                lambda target: target.valid and target.track_id == mismatch,
+                mismatch_candidate_started),
+            "mismatched session candidate gained visual authority")
 
-        match_started, _ = self.publish_tracking_for(
-            0.12, [self.make_detection(locked.tracker_id, "none")],
-            candidate_session=session_id,
-            candidate_x=1.75, candidate_y=-0.12)
-        _, authorized = self.wait_for_target(
-            lambda target: (target.valid
-                            and target.track_id == session_id
-                            and target.state == TrackedTarget.STATE_TRACKED),
-            0.5, "matching candidate was not authorized", match_started)
+        _, authorized = self.authorize_locked_candidate(
+            locked, "matching", x=1.75, y=-0.12)
         self.require(abs(authorized.pose.position.x - 1.75) < 1.0e-5
                      and abs(authorized.pose.position.y + 0.12) < 1.0e-5,
                      "authorized candidate geometry was not preserved")
@@ -489,12 +527,7 @@ class TargetSessionGestureHarness:
 
     def exercise_gesture_unlock(self, locked):
         session_id = int(locked.session_id)
-        valid_started, _ = self.publish_tracking_for(
-            0.10, [self.make_detection(locked.tracker_id, "none")],
-            candidate_session=session_id)
-        self.wait_for_target(
-            lambda target: target.valid and target.track_id == session_id,
-            0.5, "unlock setup never authorized its candidate", valid_started)
+        self.authorize_locked_candidate(locked, "unlock setup")
 
         unlock_started, _ = self.publish_tracking_for(
             0.24,
@@ -573,12 +606,7 @@ class TargetSessionGestureHarness:
     def exercise_hard_loss(self):
         locked = self.lock_target("hard-loss-target", "right")
         session_id = int(locked.session_id)
-        valid_started, _ = self.publish_tracking_for(
-            0.10, [self.make_detection(locked.tracker_id, "none")],
-            candidate_session=session_id)
-        self.wait_for_target(
-            lambda target: target.valid and target.track_id == session_id,
-            0.5, "hard-loss setup never authorized candidate", valid_started)
+        self.authorize_locked_candidate(locked, "hard-loss setup")
 
         loss_started, _ = self.publish_tracking_for(0.75, [])
         self.wait_for_session(
