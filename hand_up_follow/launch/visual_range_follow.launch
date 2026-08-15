@@ -27,6 +27,9 @@
        default="$(eval '/yolo/tracking' if arg('use_tracking') else '/yolo/detections')"/>
   <arg name="use_debug" default="true"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
+  <arg name="planner_command_topic" default="/follow/planner/direct_p/command"/>
+  <arg name="planner_backend" default="direct_p"/>
+  <arg name="planner_shadow_backend" default="none"/>
   <arg name="config" default="$(find hand_up_follow)/config/visual_range.yaml"/>
   <arg name="use_owner_target" default="false"/>
   <arg name="use_uwb_placeholder" default="false"/>
@@ -66,6 +69,9 @@
     <arg name="detections_topic" value="$(arg detections_topic)"/>
     <arg name="image_topic" value="/usb_cam/image_raw"/>
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
+    <arg name="planner_command_topic" value="$(arg planner_command_topic)"/>
+    <arg name="planner_backend" value="$(arg planner_backend)"/>
+    <arg name="planner_shadow_backend" value="$(arg planner_shadow_backend)"/>
     <arg name="image_width" value="$(arg image_width)"/>
     <arg name="image_height" value="$(arg image_height)"/>
     <arg name="use_owner_target" value="$(arg use_owner_target)"/>

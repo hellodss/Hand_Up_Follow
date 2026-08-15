@@ -26,6 +26,15 @@
         name="follow_decision_node" output="screen" required="true">
     <rosparam command="load" file="$(arg config)"/>
     <param name="decision_rate" value="50.0"/>
+    <remap from="follow/planner/command" to="follow/planner/direct_p/command"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="planner_router_node.py"
+        name="planner_router_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="planner_rate" value="50.0"/>
+    <remap from="follow/planner/active_command"
+           to="follow/planner/direct_p/command"/>
   </node>
 
   <node pkg="hand_up_follow" type="follow_controller_node.py"

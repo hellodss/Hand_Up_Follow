@@ -117,6 +117,18 @@ k_wz: 1.2
 max_vx: 0.4
 max_wz: 0.96
 
+# Replaceable planner backend contract. The first phase keeps direct_p active;
+# no planner is allowed to publish /follow/command except planner_router_node.
+planner_backend: direct_p
+planner_shadow_backend: none
+planner_expected_goal_generation: 0
+planner_command_timeout: 0.5
+planner_future_stamp_tolerance: 0.1
+planner_command_frame: base_link
+planner_status_rate: 10.0
+planner_rate: 25.0
+planner_vy_epsilon: 0.0001
+
 # Output controller and safety watchdogs.
 rate: 25.0
 smooth_alpha: 0.2

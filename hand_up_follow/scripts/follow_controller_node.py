@@ -2,6 +2,7 @@
 import math
 import secrets
 import threading
+import time
 
 import rospy
 from geometry_msgs.msg import Twist
@@ -31,8 +32,11 @@ class FollowControllerNode:
         self.safety_revision = secrets.randbelow(4294967295) + 1
         self.command = None
         self.command_time = rospy.Time(0)
+        self.command_received_mono = None
         self.vx = 0.0
         self.wz = 0.0
+        self.shutdown_requested = False
+        self.watchdog_stop_event = threading.Event()
         self.lock = threading.RLock()
         self.publisher = rospy.Publisher("cmd_vel", Twist, queue_size=1)
         self.armed_publisher = rospy.Publisher("follow/armed", Bool, queue_size=1, latch=True)
@@ -44,8 +48,12 @@ class FollowControllerNode:
         self.timer = rospy.Timer(rospy.Duration(1.0 / max(self.rate_hz, 1.0)), self.on_timer)
         self.arm_service = rospy.Service("follow/set_armed", SetBool, self.set_armed)
         self.estop_service = rospy.Service("follow/set_emergency_stop", SetBool, self.set_emergency_stop)
+        self.watchdog_thread = threading.Thread(
+            target=self.run_wall_safety_watchdog,
+            name="follow_controller_wall_watchdog", daemon=True)
         rospy.on_shutdown(self.stop)
         self.publish_safety_state()
+        self.watchdog_thread.start()
         rospy.loginfo("Follow controller started at %.1f Hz; command timeout %.2f s; armed=%s",
                       self.rate_hz, self.command_timeout, self.armed)
 
@@ -97,20 +105,58 @@ class FollowControllerNode:
 
     def on_command(self, message):
         with self.lock:
+            if self.shutdown_requested:
+                return
             self.command = message
             self.command_time = rospy.Time.now()
+            self.command_received_mono = time.monotonic()
+            if not self._command_authorized_locked(
+                    message, self.command_received_mono):
+                self.vx, self.wz = 0.0, 0.0
+                self.publish(0.0, 0.0)
+
+    def _command_authorized_locked(self, command, now_mono):
+        if command is None or self.command_received_mono is None:
+            return False
+        receipt_age = now_mono - self.command_received_mono
+        target_vx = float(command.vx)
+        target_wz = float(command.wz)
+        return (self.armed and not self.emergency_stop
+                and 0.0 <= receipt_age <= self.command_timeout
+                and math.isfinite(target_vx) and math.isfinite(target_wz)
+                and command.has_target
+                and command.target_state != FollowCommand.TARGET_NONE
+                and command.mode in (
+                    FollowCommand.MODE_FOLLOW, FollowCommand.MODE_APPROACH))
+
+    def run_wall_safety_watchdog(self):
+        period = min(0.05, max(0.01, self.command_timeout / 4.0))
+        while (not self.watchdog_stop_event.wait(period)
+               and not rospy.is_shutdown()):
+            with self.lock:
+                if self.shutdown_requested:
+                    return
+                if not self._command_authorized_locked(
+                        self.command, time.monotonic()):
+                    self.vx, self.wz = 0.0, 0.0
+                    self.publish(0.0, 0.0)
 
     def on_timer(self, event):
         now = rospy.Time.now()
         with self.lock:
+            if self.shutdown_requested:
+                return
             command = self.command
             command_age = (now - self.command_time).to_sec()
+            receipt_age = (float("inf") if self.command_received_mono is None
+                           else time.monotonic() - self.command_received_mono)
             target_vx = float(command.vx) if command is not None else 0.0
             target_wz = float(command.wz) if command is not None else 0.0
             command_is_finite = math.isfinite(target_vx) and math.isfinite(target_wz)
             safe = (self.armed and not self.emergency_stop
                     and command is not None
                     and 0.0 <= command_age <= self.command_timeout
+                    and 0.0 <= receipt_age <= self.command_timeout
                     and command_is_finite
                     and command.has_target
                     and command.target_state != FollowCommand.TARGET_NONE
@@ -143,7 +189,15 @@ class FollowControllerNode:
         self.publisher.publish(message)
 
     def stop(self):
+        with self.lock:
+            if self.shutdown_requested:
+                return
+            self.shutdown_requested = True
+            self.watchdog_stop_event.set()
         self.timer.shutdown()
+        if (self.watchdog_thread.is_alive()
+                and threading.current_thread() is not self.watchdog_thread):
+            self.watchdog_thread.join(timeout=1.0)
         with self.lock:
             if self.armed:
                 self.armed = False

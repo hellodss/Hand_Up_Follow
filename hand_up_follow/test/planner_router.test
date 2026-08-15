@@ -1,0 +1,19 @@
+<launch>
+  <!-- Keep the router isolated from the controller: this test observes the
+       routed FollowCommand directly and never publishes cmd_vel. -->
+  <node pkg="hand_up_follow" type="planner_router_node.py"
+        name="planner_router_node" output="screen" required="true">
+    <param name="planner_backend" value="direct_p"/>
+    <param name="planner_shadow_backend" value="none"/>
+    <param name="planner_expected_goal_generation" value="0"/>
+    <param name="planner_command_timeout" value="0.20"/>
+    <param name="planner_future_stamp_tolerance" value="0.05"/>
+    <param name="planner_status_rate" value="50.0"/>
+    <param name="planner_rate" value="50.0"/>
+    <remap from="follow/planner/active_command"
+           to="/follow/planner/direct_p/command"/>
+  </node>
+
+  <test test-name="planner_router" pkg="hand_up_follow"
+        type="planner_router_test.py" time-limit="30"/>
+</launch>

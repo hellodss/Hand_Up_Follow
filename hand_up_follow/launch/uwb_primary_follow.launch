@@ -25,6 +25,9 @@
        default="f667c7c3ecca106f3b093699e97ed43ed87a16a216464880bb6468cdf85bede7"/>
   <arg name="use_debug" default="true"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
+  <arg name="planner_command_topic" default="/follow/planner/direct_p/command"/>
+  <arg name="planner_backend" default="direct_p"/>
+  <arg name="planner_shadow_backend" default="none"/>
   <!-- true starts the safe available=false simulator while UWB hardware is absent. -->
   <arg name="use_uwb_placeholder" default="true"/>
   <!-- The available backend is non-physical and only validates the task handshake. -->
@@ -57,6 +60,9 @@
     <arg name="reid_model_sha256" value="$(arg reid_model_sha256)"/>
     <arg name="use_debug" value="$(arg use_debug)"/>
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
+    <arg name="planner_command_topic" value="$(arg planner_command_topic)"/>
+    <arg name="planner_backend" value="$(arg planner_backend)"/>
+    <arg name="planner_shadow_backend" value="$(arg planner_shadow_backend)"/>
     <arg name="use_owner_target" value="true"/>
     <arg name="use_uwb_placeholder" value="$(arg use_uwb_placeholder)"/>
     <arg name="use_task_manager" value="true"/>

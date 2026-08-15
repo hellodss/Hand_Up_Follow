@@ -1,0 +1,19 @@
+uint8 STATE_WAITING=0
+uint8 STATE_ACTIVE=1
+uint8 STATE_STOPPED=2
+uint8 STATE_STALE=3
+uint8 STATE_REJECTED=4
+
+std_msgs/Header header
+string active_backend
+string shadow_backend
+string selected_backend
+uint64 expected_goal_generation
+uint64 accepted_goal_generation
+uint8 state
+bool active
+bool command_fresh
+bool command_valid
+float32 command_age
+float32 source_age
+string detail

@@ -18,6 +18,8 @@ add_message_files(FILES
   ActionStatus.msg
   FollowCommand.msg
   FollowStatus.msg
+  PlannerCommand.msg
+  PlannerStatus.msg
   RangeState.msg
   ReidCandidate.msg
   ReidResult.msg
@@ -57,6 +59,7 @@ catkin_install_python(PROGRAMS
   scripts/action_executor_node.py
   scripts/follow_controller_node.py
   scripts/follow_decision_node.py
+  scripts/planner_router_node.py
   scripts/follow_status_node.py
   scripts/behavior_manager_node.py
   scripts/range_sensor_node.py
@@ -86,4 +89,5 @@ if(CATKIN_ENABLE_TESTING)
   add_rostest(test/target_lock_pipeline.test)
   add_rostest(test/reid_reacquisition.test)
   add_rostest(test/reid_backend.test)
+  add_rostest(test/planner_router.test)
 endif()

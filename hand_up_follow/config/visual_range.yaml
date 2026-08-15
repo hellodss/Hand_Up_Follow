@@ -103,6 +103,18 @@ lost_velocity_decay: 0.85
 lost_max_vx: 0.10
 lost_max_wz: 0.30
 
+# Replaceable planner backend contract. direct_p remains the only active
+# backend until a local-planner adapter passes shadow and isolated tests.
+planner_backend: direct_p
+planner_shadow_backend: none
+planner_expected_goal_generation: 0
+planner_command_timeout: 0.5
+planner_future_stamp_tolerance: 0.1
+planner_command_frame: base_link
+planner_status_rate: 10.0
+planner_rate: 25.0
+planner_vy_epsilon: 0.0001
+
 rate: 25.0
 smooth_alpha: 0.2
 command_timeout: 0.5

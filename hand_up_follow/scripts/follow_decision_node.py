@@ -5,7 +5,7 @@ import time
 
 import rospy
 
-from hand_up_follow.msg import FollowCommand, SelectedTarget, TrackedTarget
+from hand_up_follow.msg import PlannerCommand, SelectedTarget, TrackedTarget
 
 
 def clamp(value, lower, upper):
@@ -14,6 +14,20 @@ def clamp(value, lower, upper):
 
 class FollowDecision:
     def __init__(self):
+        # Backend identity is implementation-owned. It must not be relabeled
+        # through configuration to impersonate another planner.
+        self.backend = "direct_p"
+        self.base_frame = str(rospy.get_param("~base_frame", "base_link")).strip()
+        self.command_frame = str(rospy.get_param(
+            "~planner_command_frame", self.base_frame)).strip()
+        # Stage one has no planner-goal authority topic yet. Both direct_p and
+        # the router therefore use the fixed bootstrap generation zero.
+        self.goal_generation = 0
+        if not self.base_frame:
+            raise rospy.ROSInitException("base_frame must not be empty")
+        if self.command_frame != self.base_frame:
+            raise rospy.ROSInitException(
+                "direct_p requires planner_command_frame == base_frame")
         self.desired_distance = float(rospy.get_param("~desired_distance", 1.2))
         self.distance_tolerance = float(rospy.get_param("~distance_tolerance", 0.15))
         self.heading_tolerance = float(rospy.get_param("~heading_tolerance", 0.10))
@@ -35,14 +49,18 @@ class FollowDecision:
         self.selected = None
         self.received_at = rospy.Time(0)
         self.coasting_since = None
+        self.shutdown_requested = False
         self.lock = threading.Lock()
-        self.publisher = rospy.Publisher("follow/command", FollowCommand, queue_size=1)
+        self.publisher = rospy.Publisher(
+            "follow/planner/command", PlannerCommand, queue_size=1)
         rospy.Subscriber("follow/selected_target", SelectedTarget, self.on_target, queue_size=1)
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
         rospy.on_shutdown(self.stop)
 
     def on_target(self, message):
         with self.lock:
+            if self.shutdown_requested:
+                return
             previous_state = self.selected.target.state if self.selected is not None else TrackedTarget.STATE_NONE
             if message.target.state == TrackedTarget.STATE_COASTING and previous_state != TrackedTarget.STATE_COASTING:
                 self.coasting_since = time.monotonic()
@@ -58,20 +76,37 @@ class FollowDecision:
             selected = self.selected
             age = (now_ros - self.received_at).to_sec()
             coast_start = self.coasting_since
-        command = FollowCommand()
-        if selected is None or age > self.input_timeout:
-            self.publisher.publish(command)
+        command = PlannerCommand()
+        command.header.stamp = now_ros
+        command.header.frame_id = self.command_frame
+        command.backend = self.backend
+        command.goal_generation = self.goal_generation
+        if selected is None:
+            command.detail = "no_selected_target"
+            self.publish_command(command)
+            return
+        if not 0.0 <= age <= self.input_timeout:
+            command.detail = "selected_target_stale"
+            self.publish_command(command)
             return
         target = selected.target
         command.mode = selected.mode
         command.target_state = target.state
         command.has_target = target.valid
+        command.valid = True
         if not target.valid or selected.mode not in (
                 SelectedTarget.MODE_FOLLOW, SelectedTarget.MODE_APPROACH):
-            self.publisher.publish(command)
+            command.detail = "target_invalid" if not target.valid else "mode_stop"
+            self.publish_command(command)
             return
 
         x, y = target.pose.position.x, target.pose.position.y
+        if not math.isfinite(x) or not math.isfinite(y):
+            command.valid = False
+            command.has_target = False
+            command.detail = "target_nonfinite"
+            self.publish_command(command)
+            return
         distance = math.hypot(x, y)
         heading = math.atan2(y, x)
         control_profile = (selected.mode, target.source)
@@ -93,17 +128,43 @@ class FollowDecision:
             if abs(heading) > self.heading_tolerance:
                 command.wz = clamp(self.k_heading * heading, -self.max_wz, self.max_wz)
         else:
+            command.valid = False
             command.has_target = False
+            command.detail = "unsupported_control_profile"
         if target.state == TrackedTarget.STATE_COASTING:
             coast_time = max(0.0, now - (coast_start or now))
             factor = math.pow(clamp(self.lost_decay, 0.0, 1.0), coast_time * self.rate_hz)
             command.vx = clamp(command.vx * factor, -self.lost_max_vx, self.lost_max_vx)
             command.wz = clamp(command.wz * factor, -self.lost_max_wz, self.lost_max_wz)
-        self.publisher.publish(command)
+            command.detail = "coasting"
+        elif command.valid:
+            command.detail = "tracked"
+        self.publish_command(command)
+
+    def publish_command(self, command):
+        with self.lock:
+            if self.shutdown_requested:
+                return
+            self.publisher.publish(command)
 
     def stop(self):
+        with self.lock:
+            if self.shutdown_requested:
+                return
+            self.shutdown_requested = True
         self.timer.shutdown()
-        self.publisher.publish(FollowCommand())
+        command = PlannerCommand()
+        command.header.stamp = rospy.Time.now()
+        command.header.frame_id = self.command_frame
+        command.backend = self.backend
+        command.goal_generation = self.goal_generation
+        command.detail = "shutdown"
+        with self.lock:
+            try:
+                self.publisher.publish(command)
+            except rospy.ROSException:
+                if not rospy.is_shutdown():
+                    raise
 
 
 def main():

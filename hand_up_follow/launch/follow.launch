@@ -2,6 +2,9 @@
   <arg name="config" default="$(find hand_up_follow)/config/visual_range.yaml"/>
   <arg name="detections_topic" default="/yolo/detections"/>
   <arg name="command_topic" default="/follow/command"/>
+  <arg name="planner_command_topic" default="/follow/planner/direct_p/command"/>
+  <arg name="planner_backend" default="direct_p"/>
+  <arg name="planner_shadow_backend" default="none"/>
   <arg name="range_topic" default="/follow/range"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
   <arg name="image_topic" default="/usb_cam/image_raw"/>
@@ -82,6 +85,9 @@
   <include file="$(find hand_up_follow)/launch/follow_core.launch">
     <arg name="config" value="$(arg config)"/>
     <arg name="command_topic" value="$(arg command_topic)"/>
+    <arg name="planner_command_topic" value="$(arg planner_command_topic)"/>
+    <arg name="planner_backend" value="$(arg planner_backend)"/>
+    <arg name="planner_shadow_backend" value="$(arg planner_shadow_backend)"/>
     <arg name="cmd_vel_topic" value="$(arg cmd_vel_topic)"/>
     <arg name="use_task_manager" value="$(arg use_task_manager)"/>
     <arg name="use_action_executor" value="$(arg use_action_executor)"/>

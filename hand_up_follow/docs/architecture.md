@@ -9,9 +9,9 @@
 Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。第二阶段在
 不改变默认行为的前提下增加可选 ReID proposal/reacquisition 协议和全局停车屏障。
 
-> 当前状态（2026-08-14）：**第一阶段感知/会话链，以及第二阶段 ReID 协议、OSNet 后端和安全门控
-> 均已完成软件级验收**。Jetson 工作区全量编译通过，10 个 rostest 入口串行全量通过
-> （`catkin_test_results`：20 tests、0 errors、0 failures）。任务层同时修复了 TaskState/TaskTarget
+> 当前状态（2026-08-15）：**感知/会话链、ReID 协议与 OSNet 后端，以及 planner backend 路由边界
+> 均已完成软件级验收**。Jetson 工作区全量编译通过，11 个 rostest 入口串行全量通过
+> （`catkin_test_results`：22 tests、0 errors、0 failures）。任务层同时修复了 TaskState/TaskTarget
 > 跨话题 revision 交接期间 HOLDING 被误判为离开保持区的问题；只有连续、同 revision 的新鲜 HOLD
 > 证据才会进入 ACTION。
 > `0.5.0` 的 `hand_up_follow` 包迁移也已在移走旧 `build/devel` 后完成干净构建与同一套全量回归；
@@ -50,7 +50,8 @@ flowchart LR
   ADAPTER -->|"/follow/owner_target"| BM
   TASK -->|"TaskState + TaskTarget"| BM
   BM -->|"/follow/selected_target"| DEC["follow_decision"]
-  DEC -->|"/follow/command"| CTRL["follow_controller"]
+  DEC -->|"/follow/planner/direct_p/command"| ROUTER["planner_router<br/>后端选择与命令校验"]
+  ROUTER -->|"/follow/command"| CTRL["follow_controller"]
   CTRL -->|"/cmd_vel"| BASE["底盘接口"]
   LOC -.->|"TF: base_link → visual_candidate"| TF["仅显示/诊断"]
   SESSION -.->|"TF: base_link → visual_target"| TF
@@ -79,6 +80,30 @@ Master/网络访问，避免额外节点绕过会话管理器直接伪造权威�
 参考视觉 bringup 使用 `usb_cam`、`yolo_bringup` 和 `yolo_msgs/DetectionArray`。替换检测器时可以发布
 兼容的 DetectionArray；完全不同的感知栈也可以从 `TargetObservation`/`TrackedTarget` 适配层接入。
 核心行为和控制节点不依赖摄像头品牌、YOLO 模型或具体底盘 SDK。
+
+## 规划后端路由
+
+控制链已经在 `follow_decision` 与 `follow_controller` 之间建立独立的 planner backend 边界。默认
+`planner_backend:=direct_p` 保留原有距离/方位 P 控制行为，但 decision 只发布内部
+`PlannerCommand`；`planner_router_node` 是 `/follow/command` 的唯一发布者，最终命令仍经过原有
+controller 的 armed、急停、超时、限速和加速度门控。
+
+~~~text
+/follow/selected_target
+  → follow_decision（direct_p）
+  → /follow/planner/direct_p/command
+  → planner_router
+  → /follow/command
+  → follow_controller
+  → cmd_vel_topic
+~~~
+
+`command_topic` 继续表示 router 的最终输出，现有 launch 调用语义不变；`planner_command_topic` 表示
+当前后端的内部输入。后端通过 `planner_backend` 显式选择；与当前选择不匹配的 backend 标识、过期/
+未来时间戳、错误 goal generation、非有限速度和无效命令均在 router 处 fail-closed。第一阶段的
+`direct_p` generation 固定为 `0`，`planner_shadow_backend` 也必须保持 `none`；shadow 计算将在后续
+阶段实现。当前 `FollowCommand` 尚未表达横向速度，因此非零 `vy` 不得被静默丢弃。SCAN-Planner 和
+其他规划器将在后续阶段通过同一边界接入；第一阶段不改变默认运动算法。
 
 ## Pose、ByteTrack 与手势会话
 
@@ -214,7 +239,8 @@ visual_range_follow.launch
         ├── task_manager_node（uwb_primary 按配置启用）
         ├── action_executor_node（按配置启用）
         ├── behavior_manager_node
-        ├── follow_decision_node
+        ├── follow_decision_node（direct_p，输出内部 PlannerCommand）
+        ├── planner_router_node（/follow/command 唯一发布者）
         ├── follow_controller_node
         └── follow_status_node
 ~~~
@@ -456,8 +482,9 @@ IDLE=0, FOLLOW=1, APPROACH=2, HOLD=3, ACTION=4
 
 ## Jetson 软件回归与硬件边界
 
-Jetson 已完成工作区全量编译和 10 个 rostest 入口的串行全量回归：`catkin_test_results` 为
-20 tests、0 errors、0 failures。ReID 回归覆盖默认关闭的第一阶段兼容行为、
+Jetson 已完成工作区全量编译和 11 个 rostest 入口的串行全量回归：`catkin_test_results` 为
+22 tests、0 errors、0 failures。planner router 回归覆盖正常透传、输入断流、后端/generation/frame/
+时间戳错误、无效或非有限速度，以及当前协议不支持的非零 `vy`。ReID 回归覆盖默认关闭的兼容行为、
 协议重放/乱序、epoch/session/revision 与 gallery/model 变化、缓存源帧、阈值/margin、五帧确认、
 检测权威链完整 Header（含 forged seq）、跨话题 seq 差异、候选上限、observe-only、模型 SHA、
 REIDENTIFYING 全局停车、旧 candidate
@@ -469,7 +496,7 @@ REIDENTIFYING 全局停车、旧 candidate
 协议、后端和模型运行时，并完成一次本人/一位旁人的初步分数采样及 4 次隔离自动重关联。该样本量
 仍不足以标定多人同框、相似衣服、遮挡和光照下的误关联率。仓库仍使用 constant range 测试距离，
 且没有真实物理底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
-逐项完成，不能用 20 个软件测试替代。
+逐项完成，不能用 22 个软件测试替代。
 
 ## 项目未来计划
 
@@ -492,7 +519,8 @@ UWB 厂商协议、串口/CAN/USB 通信和设备重连应放在独立硬件驱�
 
 ### 2. 从直接 P 控制升级为局部路径规划与避障
 
-第一版保留 `direct_p` 作为调试、回归和无障碍台架后端，新增可切换的 `local_planner` 后端。局部规划器
+第一版保留 `direct_p` 作为调试、回归和无障碍台架后端，以 `scan_planner` 作为 Go2 三维复杂环境的
+首选高级后端，并允许其他 planner 通过同一接口接入。局部规划器
 不直接发布真实 `/cmd_vel`，其结果仍需包装成 `FollowCommand`，经过现有目标授权、ReID inhibit、
 armed、急停、输入超时、限速和最终控制 watchdog。这样更换规划算法不会绕过已经建立的安全边界。
 
@@ -519,11 +547,11 @@ flowchart LR
 2D 激光雷达，或经过地面、自体和噪声过滤的深度点云，并明确机器人 footprint、膨胀半径、盲区、
 最大速度/加速度和停止距离。没有后向感知时，硬件 profile 默认不应允许倒车。
 
-规划算法建议先建立 DWA 基线，再用相同数据集比较 TEB；MPC 留作更后期的实验方向。DWA 接入和计算
-成本较低，TEB 更适合进一步优化平滑度、运动学约束和障碍间距，但参数与失效模式也更多。框架应抽象
-`planner_backend` 接口，不与已经归档的 ROS1 Navigation 实现深度耦合，为以后替换实现或迁移
-ROS2/Nav2 保留边界。ROS Navigation 对局部规划器的标准输入包括里程计、传感器数据和目标，并输出
-安全速度命令；DWA 与 TEB 的适用语义可参考
+SCAN-Planner 作为三维复杂环境的首选高级后端，但以固定 revision 的独立 adapter 接入，不能让核心包
+依赖其仿真、显示或机器人描述节点。DWA/TEB 可作为平坦室内的对照或后续可选 adapter，MPC 留作更
+后期实验方向。框架的 `planner_backend` 接口不与单一实现或已经归档的 ROS1 Navigation 深度耦合，
+为以后替换实现或迁移 ROS2/Nav2 保留边界。ROS Navigation 对局部规划器的标准输入包括里程计、
+传感器数据和目标，并输出安全速度命令；DWA 与 TEB 的适用语义可参考
 [ROS Navigation](https://github.com/ros-planning/navigation) 和
 [TEB local planner](https://github.com/rst-tu-dortmund/teb_local_planner)。
 
@@ -561,8 +589,8 @@ ROS2/Nav2 保留边界。ROS Navigation 对局部规划器的标准输入包括�
 2. 接入真实 `/odom`、`odom -> base_footprint/base_link` 和全部传感器静态外参。
 3. 接入激光或深度障碍物数据，建立 rolling local costmap、footprint 和碰撞膨胀参数。
 4. 实现 `tracking_goal_manager`，在 `odom` 中维护安全跟随点和目标短时预测。
-5. 先让 DWA 在 shadow mode 只计算和记录，不控制底盘；再输出到 `/follow/test_cmd_vel`。
-6. 受控低速场地通过后才连接底盘，随后用同一场景比较 TEB；确有全局导航需求时再加 `map` 和
+5. 先让 SCAN-Planner 在 shadow mode 只计算和记录，不控制底盘；再输出到 `/follow/test_cmd_vel`。
+6. 受控低速场地通过后才连接底盘，随后用同一场景比较 direct_p 与其他 planner；确有全局导航需求时再加 `map` 和
    global planner。
 
 每一阶段至少验证：目标、odom、TF、障碍传感器或 planner 任一超时都在设定 TTL 内归零；规划器不能
