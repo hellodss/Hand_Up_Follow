@@ -2,6 +2,18 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# Local ROS/catkin outputs and runtime captures are never source artifacts.
+/build/
+/devel/
+/install/
+/log/
+/.ros/
+*.bag
+*.bag.active
+*.tar
+*.tar.gz
+*.tgz
+
 # Downloaded/generated ReID artifacts are reproducible from tools/reid/.
 /hand_up_follow/models/reid/*.pth
 /hand_up_follow/models/reid/*.onnx
@@ -13,3 +25,6 @@ __pycache__/
 /hand_up_follow/models/pose/*.pt
 /hand_up_follow/models/pose/*.onnx
 /hand_up_follow/models/pose/*.engine
+
+# Local read-only upstream research checkouts are never vendored here.
+/reference/

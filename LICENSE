@@ -2,6 +2,11 @@ This repository is a multi-license aggregate. No single license applies to
 every directory.
 
 - hand_up_follow/ is licensed under the MIT License. See hand_up_follow/LICENSE.
+- Original hand_up_follow_scan_adapter/ code is licensed under the MIT
+  License. See hand_up_follow_scan_adapter/LICENSE. Its SCAN-derived runtime
+  parameter defaults remain Apache-2.0; see
+  hand_up_follow_scan_adapter/LICENSES/Apache-2.0.txt and
+  hand_up_follow_scan_adapter/THIRD_PARTY_NOTICES.md.
 - yolo_ros/ is licensed under the GNU General Public License, version 3.
   See yolo_ros/LICENSE and the package metadata in that directory.
 - The OSNet model tooling and derived model attribution are documented under

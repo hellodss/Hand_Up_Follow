@@ -1,0 +1,834 @@
+diff --git a/src/planner/plan_env/include/plan_env/grid_map.h b/src/planner/plan_env/include/plan_env/grid_map.h
+index 817b090..13b7511 100644
+--- a/src/planner/plan_env/include/plan_env/grid_map.h
++++ b/src/planner/plan_env/include/plan_env/grid_map.h
+@@ -4,6 +4,7 @@
+ #include <Eigen/Eigen>
+ #include <Eigen/StdVector>
+ #include <algorithm>
++#include <chrono>
+ #include <cv_bridge/cv_bridge.h>
+ #include <cmath>
+ #include <geometry_msgs/PoseStamped.h>
+@@ -121,6 +122,8 @@ struct MappingData {
+   bool use_cloud_update_;
+   bool has_first_depth_;
+   bool has_ray_pose_, has_cloud_;
++  std::chrono::steady_clock::time_point last_sensor_update_steady_;
++  std::chrono::steady_clock::time_point last_sensor_pose_steady_;
+ 
+   // depth image projected point cloud
+ 
+@@ -189,6 +192,7 @@ public:
+ 
+   bool hasDepthObservation();
+   bool odomValid();
++  bool sensorFresh(double timeout_sec) const;
+   void getRegion(Eigen::Vector3d& ori, Eigen::Vector3d& size);
+   inline double getResolution();
+   Eigen::Vector3d getOrigin();
+diff --git a/src/planner/plan_env/src/grid_map.cpp b/src/planner/plan_env/src/grid_map.cpp
+index b71bf22..d5def28 100644
+--- a/src/planner/plan_env/src/grid_map.cpp
++++ b/src/planner/plan_env/src/grid_map.cpp
+@@ -160,6 +160,8 @@ void GridMap::initMap(ros::NodeHandle &nh)
+   md_.has_first_depth_ = false;
+   md_.has_ray_pose_ = false;
+   md_.has_cloud_ = false;
++  md_.last_sensor_update_steady_ = std::chrono::steady_clock::time_point();
++  md_.last_sensor_pose_steady_ = std::chrono::steady_clock::time_point();
+   md_.image_cnt_ = 0;
+   md_.ray_pos_.setZero();
+   md_.sliding_map_frame_pos_.setZero();
+@@ -811,6 +813,8 @@ void GridMap::depthPoseCallback(const sensor_msgs::ImageConstPtr &img,
+     md_.has_ray_pose_ = true;
+     md_.update_num_ += 1;
+     md_.occ_need_update_ = true;
++    md_.last_sensor_update_steady_ = std::chrono::steady_clock::now();
++    md_.last_sensor_pose_steady_ = md_.last_sensor_update_steady_;
+   }
+   else
+   {
+@@ -844,6 +848,7 @@ void GridMap::sensorPoseCallback(const nav_msgs::OdometryConstPtr &pose_msg)
+   md_.ray_pos_ = ray_pos;
+   md_.ray_q_ = ray_q;
+   md_.has_ray_pose_ = true;
++  md_.last_sensor_pose_steady_ = std::chrono::steady_clock::now();
+   updateSlidingMap(md_.ray_pos_);
+ }
+ 
+@@ -918,6 +923,7 @@ void GridMap::cloudCallback(const sensor_msgs::PointCloud2ConstPtr &img)
+ 
+   md_.use_cloud_update_ = true;
+   md_.occ_need_update_ = true;
++  md_.last_sensor_update_steady_ = std::chrono::steady_clock::now();
+ }
+ 
+ void GridMap::publishMap()
+@@ -1112,6 +1118,24 @@ void GridMap::publishUnknown()
+ 
+ bool GridMap::odomValid() { return md_.has_ray_pose_; }
+ 
++bool GridMap::sensorFresh(double timeout_sec) const
++{
++  if (timeout_sec <= 0.0 ||
++      md_.last_sensor_update_steady_.time_since_epoch() ==
++          std::chrono::steady_clock::duration::zero() ||
++      md_.last_sensor_pose_steady_.time_since_epoch() ==
++          std::chrono::steady_clock::duration::zero())
++    return false;
++  const std::chrono::steady_clock::time_point now =
++      std::chrono::steady_clock::now();
++  const double data_age = std::chrono::duration<double>(
++      now - md_.last_sensor_update_steady_).count();
++  const double pose_age = std::chrono::duration<double>(
++      now - md_.last_sensor_pose_steady_).count();
++  return data_age >= 0.0 && data_age <= timeout_sec &&
++         pose_age >= 0.0 && pose_age <= timeout_sec;
++}
++
+ bool GridMap::hasDepthObservation() { return md_.has_first_depth_; }
+ 
+ Eigen::Vector3d GridMap::getOrigin() { return mp_.map_origin_; }
+diff --git a/src/planner/plan_manage/CMakeLists.txt b/src/planner/plan_manage/CMakeLists.txt
+index bf4cad2..4bee9d0 100755
+--- a/src/planner/plan_manage/CMakeLists.txt
++++ b/src/planner/plan_manage/CMakeLists.txt
+@@ -23,6 +23,7 @@ find_package(catkin REQUIRED COMPONENTS
+   message_generation
+   cv_bridge
+   visualization_msgs
++  hand_up_follow_scan_adapter
+ )
+ 
+ # Generate messages in the 'msg' folder
+@@ -43,7 +44,7 @@ generate_messages(
+ catkin_package(
+  INCLUDE_DIRS include
+  LIBRARIES scan_planner
+- CATKIN_DEPENDS plan_env path_searching bspline_opt traj_utils message_runtime
++ CATKIN_DEPENDS plan_env path_searching bspline_opt traj_utils message_runtime hand_up_follow_scan_adapter
+ #  DEPENDS system_lib
+ )
+ 
+@@ -64,7 +65,7 @@ add_executable(scan_planner_node
+ target_link_libraries(scan_planner_node 
+   ${catkin_LIBRARIES}
+   )
+-add_dependencies(scan_planner_node ${${PROJECT_NAME}_EXPORTED_TARGETS})
++add_dependencies(scan_planner_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+ 
+ add_executable(open_loop_controller src/open_loop_controller.cpp)
+ target_link_libraries(open_loop_controller ${catkin_LIBRARIES})
+diff --git a/src/planner/plan_manage/include/plan_manage/scan_replan_fsm.h b/src/planner/plan_manage/include/plan_manage/scan_replan_fsm.h
+index e11d3f1..86f8c4f 100644
+--- a/src/planner/plan_manage/include/plan_manage/scan_replan_fsm.h
++++ b/src/planner/plan_manage/include/plan_manage/scan_replan_fsm.h
+@@ -11,6 +11,13 @@
+ #include <ros/ros.h>
+ #include <std_msgs/Bool.h>
+ #include <std_msgs/Empty.h>
++#include <hand_up_follow_scan_adapter/ScanGoal.h>
++#include <hand_up_follow_scan_adapter/ScanPlannerStatus.h>
++#include <hand_up_follow_scan_adapter/ScanTrajectory.h>
++#include <chrono>
++#include <deque>
++#include <cstdint>
++#include <string>
+ #include <vector>
+ #include <visualization_msgs/Marker.h>
+ 
+@@ -69,12 +76,30 @@ namespace scan_planner
+     bool trigger_, have_target_, have_odom_, have_new_target_;
+     bool rviz_height_ready_;
+     bool go2_execution_frozen_;
++    bool authority_mode_, authority_goal_active_, authority_apply_armed_;
+     bool enable_fail_safe_, need_hover_stop_;
+     FSM_EXEC_STATE exec_state_;
+     int continuously_called_times_{0};
+     int replan_fail_count_{0};
+     int max_replan_fail_count_{1000};
+     ros::Time last_freeze_update_time_;
++    std::chrono::steady_clock::time_point last_execution_frozen_steady_;
++    std::chrono::steady_clock::time_point last_authority_goal_steady_;
++    std::chrono::steady_clock::time_point last_odom_steady_;
++    double execution_frozen_timeout_, authority_goal_timeout_, authority_odom_timeout_, authority_sensor_timeout_;
++    double authority_max_goal_distance_, authority_max_coordinate_abs_;
++
++    uint64_t planner_epoch_, authority_status_sequence_, authority_trajectory_sequence_;
++    uint64_t authority_active_trajectory_sequence_;
++    uint64_t authority_adapter_epoch_, authority_scan_goal_sequence_;
++    uint64_t authority_manager_epoch_, authority_bound_goal_sequence_, authority_goal_generation_;
++    uint32_t authority_goal_revision_;
++    int64_t authority_native_trajectory_id_;
++    uint64_t last_scan_goal_sequence_;
++    std::string last_scan_goal_fingerprint_;
++    std::deque<uint64_t> retired_adapter_epochs_;
++    uint8_t authority_status_state_;
++    std::string authority_status_detail_;
+ 
+     Eigen::Vector3d odom_pos_, odom_vel_, odom_acc_; // odometry state
+     Eigen::Quaterniond odom_orient_;
+@@ -90,8 +115,10 @@ namespace scan_planner
+     /* ROS utils */
+     ros::NodeHandle node_;
+     ros::Timer exec_timer_, safety_timer_;
+-    ros::Subscriber goal_sub_, odom_sub_, path_sub_, go2_execution_frozen_sub_;
++    ros::Subscriber goal_sub_, odom_sub_, path_sub_, go2_execution_frozen_sub_, authority_goal_sub_;
+     ros::Publisher replan_pub_, new_pub_, bspline_pub_, data_disp_pub_, self_inflation_pub_;
++    ros::Publisher authority_trajectory_pub_, authority_status_pub_;
++    ros::WallTimer authority_status_timer_;
+ 
+     /* helper functions */
+     bool callReboundReplan(bool flag_use_poly_init, bool flag_randomPolyTraj); // front-end and back-end method
+@@ -115,6 +142,16 @@ namespace scan_planner
+     double getOdomYaw() const;
+     double estimateYawFromSegment(const Eigen::Vector3d &from, const Eigen::Vector3d &to) const;
+     void updateLocalTrajTimeFreeze();
++    void authorityGoalCallback(const hand_up_follow_scan_adapter::ScanGoalConstPtr &msg);
++    void authorityStatusCallback(const ros::WallTimerEvent &event);
++    void publishAuthorityStatus(uint8_t state, const std::string &detail);
++    void revokeAuthority(const std::string &detail, uint64_t ack_adapter_epoch,
++                         uint64_t ack_scan_goal_sequence);
++    void publishBoundTrajectory(const scan_planner::Bspline &bspline, double duration,
++                                const std::string &detail);
++    std::string authorityGoalFingerprint(const hand_up_follow_scan_adapter::ScanGoal &msg) const;
++    bool adapterEpochRetired(uint64_t epoch) const;
++    void retireAdapterEpoch(uint64_t epoch);
+ 
+     /* ROS functions */
+     void execFSMCallback(const ros::TimerEvent &e);
+diff --git a/src/planner/plan_manage/package.xml b/src/planner/plan_manage/package.xml
+index 68c9b45..b5bcd81 100755
+--- a/src/planner/plan_manage/package.xml
++++ b/src/planner/plan_manage/package.xml
+@@ -56,6 +56,7 @@
+   <build_depend>sensor_msgs</build_depend>
+   <build_depend>tf</build_depend>
+   <build_depend>visualization_msgs</build_depend>
++  <build_depend>hand_up_follow_scan_adapter</build_depend>
+   <build_depend>message_runtime</build_depend>
+   
+   <build_depend>plan_env</build_depend>
+@@ -70,6 +71,7 @@
+   <build_export_depend>sensor_msgs</build_export_depend>
+   <build_export_depend>tf</build_export_depend>
+   <build_export_depend>visualization_msgs</build_export_depend>
++  <build_export_depend>hand_up_follow_scan_adapter</build_export_depend>
+ 
+   <exec_depend>roscpp</exec_depend>
+   <exec_depend>std_msgs</exec_depend>
+@@ -78,6 +80,7 @@
+   <exec_depend>sensor_msgs</exec_depend>
+   <exec_depend>tf</exec_depend>
+   <exec_depend>visualization_msgs</exec_depend>
++  <exec_depend>hand_up_follow_scan_adapter</exec_depend>
+   <exec_depend>message_runtime</exec_depend>
+ 
+   <exec_depend>plan_env</exec_depend>
+diff --git a/src/planner/plan_manage/src/scan_replan_fsm.cpp b/src/planner/plan_manage/src/scan_replan_fsm.cpp
+index 2646728..ab6b92a 100644
+--- a/src/planner/plan_manage/src/scan_replan_fsm.cpp
++++ b/src/planner/plan_manage/src/scan_replan_fsm.cpp
+@@ -2,9 +2,55 @@
+ #include <plan_manage/scan_replan_fsm.h>
+ #include <cmath>
+ #include <cstdlib>
++#include <random>
++#include <ros/serialization.h>
+ 
+ namespace
+ {
++  using SteadyClock = std::chrono::steady_clock;
++  constexpr const char kAuthorityPatchAbi[] =
++      "HAND_UP_FOLLOW_SCAN_AUTHORITY_ABI_V1_STEADY_LEASE";
++
++  bool steadyTimeSet(const SteadyClock::time_point &value)
++  {
++    return value.time_since_epoch() != SteadyClock::duration::zero();
++  }
++
++  double steadyAgeSeconds(const SteadyClock::time_point &value)
++  {
++    if (!steadyTimeSet(value))
++      return -1.0;
++    return std::chrono::duration<double>(SteadyClock::now() - value).count();
++  }
++
++  uint64_t randomNonzeroEpoch()
++  {
++    std::random_device source;
++    uint64_t value = (static_cast<uint64_t>(source()) << 32) ^
++                     static_cast<uint64_t>(source());
++    if (value == 0)
++      value = static_cast<uint64_t>(
++                  SteadyClock::now().time_since_epoch().count()) |
++              1ULL;
++    return value;
++  }
++
++  bool finitePose(const geometry_msgs::Pose &pose)
++  {
++    const double values[] = {
++        pose.position.x, pose.position.y, pose.position.z,
++        pose.orientation.x, pose.orientation.y,
++        pose.orientation.z, pose.orientation.w};
++    for (const double value : values)
++      if (!std::isfinite(value))
++        return false;
++    const double q_norm_sq = pose.orientation.x * pose.orientation.x +
++                             pose.orientation.y * pose.orientation.y +
++                             pose.orientation.z * pose.orientation.z +
++                             pose.orientation.w * pose.orientation.w;
++    return q_norm_sq >= 0.9801 && q_norm_sq <= 1.0201;
++  }
++
+   std::string shellQuote(const std::string &value)
+   {
+     std::string quoted = "'";
+@@ -33,10 +79,30 @@ namespace scan_planner
+     have_new_target_ = false;
+     rviz_height_ready_ = false;
+     go2_execution_frozen_ = false;
++    authority_mode_ = false;
++    authority_goal_active_ = false;
++    authority_apply_armed_ = false;
+     flag_escape_emergency_ = true;
+     need_hover_stop_ = false;
+     replan_fail_count_ = 0;
+     last_freeze_update_time_ = ros::Time::now();
++    last_execution_frozen_steady_ = SteadyClock::time_point();
++    last_authority_goal_steady_ = SteadyClock::time_point();
++    last_odom_steady_ = SteadyClock::time_point();
++    planner_epoch_ = randomNonzeroEpoch();
++    authority_status_sequence_ = 0;
++    authority_trajectory_sequence_ = 0;
++    authority_active_trajectory_sequence_ = 0;
++    authority_adapter_epoch_ = 0;
++    authority_scan_goal_sequence_ = 0;
++    authority_manager_epoch_ = 0;
++    authority_goal_revision_ = 0;
++    authority_bound_goal_sequence_ = 0;
++    authority_goal_generation_ = 0;
++    authority_native_trajectory_id_ = -1;
++    last_scan_goal_sequence_ = 0;
++    authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_WAITING;
++    authority_status_detail_ = "waiting_for_cancel_all";
+ 
+     /*  fsm param  */
+     nh.param("fsm/navi_mode", navi_mode_, -1);
+@@ -46,6 +112,13 @@ namespace scan_planner
+     nh.param("fsm/emergency_time_", emergency_time_, 1.0);
+     nh.param("fsm/fail_safe", enable_fail_safe_, true);
+     nh.param("fsm/max_replan_fail_count", max_replan_fail_count_, 1000);
++    nh.param("fsm/authority_mode", authority_mode_, false);
++    nh.param("fsm/authority_goal_timeout", authority_goal_timeout_, 1.5);
++    nh.param("fsm/authority_odom_timeout", authority_odom_timeout_, 0.3);
++    nh.param("fsm/authority_sensor_timeout", authority_sensor_timeout_, 0.3);
++    nh.param("fsm/execution_frozen_timeout", execution_frozen_timeout_, 0.25);
++    nh.param("fsm/authority_max_goal_distance", authority_max_goal_distance_, 20.0);
++    nh.param("fsm/authority_max_coordinate_abs", authority_max_coordinate_abs_, 1.0e6);
+     nh.param("grid_map/obstacles_inflation_z_up", self_inflation_z_up_, 0.0);
+     nh.param("grid_map/obstacles_inflation_z_down", self_inflation_z_down_, 0.0);
+     nh.param("grid_map/double_cylinder_radius", self_double_cylinder_radius_, 0.0);
+@@ -53,6 +126,34 @@ namespace scan_planner
+     nh.param("grid_map/body_height", body_height_, 0.0);
+     nh.param("grid_map/frame_id", self_inflation_frame_id_, std::string("world"));
+ 
++    if (authority_mode_)
++    {
++      if (navi_mode_ != NAVI_MODE::MANUAL_TARGET)
++      {
++        ROS_ERROR("[SCAN authority] authority_mode requires fsm/navi_mode=1.");
++        ros::shutdown();
++        return;
++      }
++      if (self_inflation_frame_id_ != "odom")
++      {
++        ROS_ERROR("[SCAN authority] authority_mode requires grid_map/frame_id=odom.");
++        ros::shutdown();
++        return;
++      }
++      if (!(authority_goal_timeout_ > 0.0 && authority_goal_timeout_ <= 2.0) ||
++          !(authority_odom_timeout_ > 0.0 && authority_odom_timeout_ <= 1.0) ||
++          !(authority_sensor_timeout_ > 0.0 && authority_sensor_timeout_ <= 1.0) ||
++          !(execution_frozen_timeout_ > 0.0 && execution_frozen_timeout_ <= 0.5) ||
++          !(authority_max_goal_distance_ > 0.0 && authority_max_goal_distance_ <= 100.0) ||
++          !(authority_max_coordinate_abs_ > 0.0 && authority_max_coordinate_abs_ <= 1.0e6) ||
++          authority_max_goal_distance_ > authority_max_coordinate_abs_)
++      {
++        ROS_ERROR("[SCAN authority] invalid wall-time safety timeout configuration.");
++        ros::shutdown();
++        return;
++      }
++    }
++
+     if (navi_mode_ == NAVI_MODE::PRESET_TARGET)
+     {
+       const std::string keypoints_yaml = "\"$(rospack find scan_planner)/../../../tools/keypoint.yaml\"";
+@@ -100,8 +201,24 @@ namespace scan_planner
+     data_disp_pub_ = nh.advertise<scan_planner::DataDisp>("/planning/data_display", 100);
+     self_inflation_pub_ = nh.advertise<visualization_msgs::Marker>("self_inflation", 10, true);
+ 
++    if (authority_mode_)
++    {
++      ROS_INFO("[SCAN authority] patch ABI: %s", kAuthorityPatchAbi);
++      authority_trajectory_pub_ = nh.advertise<hand_up_follow_scan_adapter::ScanTrajectory>(
++          "/follow/scan/planning/bound_trajectory", 1);
++      authority_status_pub_ = nh.advertise<hand_up_follow_scan_adapter::ScanPlannerStatus>(
++          "/follow/scan/planning/authority_status", 1);
++      authority_goal_sub_ = nh.subscribe(
++          "/follow/scan/authority_goal", 1, &SCANReplanFSM::authorityGoalCallback, this);
++      authority_status_timer_ = nh.createWallTimer(
++          ros::WallDuration(0.1), &SCANReplanFSM::authorityStatusCallback, this);
++    }
++
+     if (navi_mode_ == NAVI_MODE::MANUAL_TARGET)
+-      goal_sub_ = nh.subscribe("/move_base_simple/goal", 1, &SCANReplanFSM::rvizGoalCallback, this);
++    {
++      if (!authority_mode_)
++        goal_sub_ = nh.subscribe("/move_base_simple/goal", 1, &SCANReplanFSM::rvizGoalCallback, this);
++    }
+     else if (navi_mode_ == NAVI_MODE::PRESET_TARGET)
+     {
+       ros::Duration(1.0).sleep();
+@@ -157,6 +274,368 @@ namespace scan_planner
+     waypointCallback(path);
+   }
+ 
++  std::string SCANReplanFSM::authorityGoalFingerprint(
++      const hand_up_follow_scan_adapter::ScanGoal &msg) const
++  {
++    hand_up_follow_scan_adapter::ScanGoal normalized = msg;
++    // roscpp rewrites only the serialized top-level Header.seq. It is not
++    // authority evidence and must not turn an idempotent replay into a
++    // sequence conflict.
++    normalized.header.seq = 0;
++    const uint32_t size = ros::serialization::serializationLength(normalized);
++    std::vector<uint8_t> buffer(size);
++    ros::serialization::OStream stream(buffer.data(), size);
++    ros::serialization::serialize(stream, normalized);
++    return std::string(reinterpret_cast<const char *>(buffer.data()), buffer.size());
++  }
++
++  bool SCANReplanFSM::adapterEpochRetired(uint64_t epoch) const
++  {
++    return std::find(retired_adapter_epochs_.begin(), retired_adapter_epochs_.end(), epoch) !=
++           retired_adapter_epochs_.end();
++  }
++
++  void SCANReplanFSM::retireAdapterEpoch(uint64_t epoch)
++  {
++    if (epoch == 0 || adapterEpochRetired(epoch))
++      return;
++    retired_adapter_epochs_.push_back(epoch);
++  }
++
++  void SCANReplanFSM::revokeAuthority(const std::string &detail,
++                                      uint64_t ack_adapter_epoch,
++                                      uint64_t ack_scan_goal_sequence)
++  {
++    authority_goal_active_ = false;
++    authority_apply_armed_ = false;
++    have_target_ = false;
++    have_new_target_ = false;
++    trigger_ = false;
++    go2_execution_frozen_ = false;
++    active_waypoints_.clear();
++    current_wp_ = 0;
++    LocalTrajData *info = &planner_manager_->local_data_;
++    info->start_time_ = ros::Time(0);
++    info->duration_ = 0.0;
++    if (exec_state_ != INIT && exec_state_ != WAIT_TARGET)
++      changeFSMExecState(WAIT_TARGET, "AUTHORITY_REVOKE");
++
++    authority_adapter_epoch_ = ack_adapter_epoch;
++    authority_scan_goal_sequence_ = ack_scan_goal_sequence;
++    authority_manager_epoch_ = 0;
++    authority_goal_revision_ = 0;
++    authority_bound_goal_sequence_ = 0;
++    authority_goal_generation_ = 0;
++    authority_native_trajectory_id_ = -1;
++    authority_active_trajectory_sequence_ = 0;
++    authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_STOPPED;
++    authority_status_detail_ = detail;
++    publishAuthorityStatus(authority_status_state_, detail);
++  }
++
++  void SCANReplanFSM::authorityGoalCallback(
++      const hand_up_follow_scan_adapter::ScanGoalConstPtr &msg)
++  {
++    if (!authority_mode_ || !msg)
++      return;
++
++    const std::string fingerprint = authorityGoalFingerprint(*msg);
++    const uint64_t epoch = msg->adapter_epoch;
++    const uint64_t sequence = msg->sequence;
++
++    if (epoch == 0 || sequence == 0)
++    {
++      revokeAuthority("invalid_goal_envelope", authority_adapter_epoch_,
++                      authority_scan_goal_sequence_);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "invalid_goal_envelope");
++      return;
++    }
++
++    if (authority_adapter_epoch_ == 0 || epoch != authority_adapter_epoch_)
++    {
++      if (adapterEpochRetired(epoch) ||
++          msg->operation != hand_up_follow_scan_adapter::ScanGoal::OP_CANCEL_ALL)
++      {
++        revokeAuthority("adapter_epoch_requires_cancel_all", authority_adapter_epoch_,
++                        authority_scan_goal_sequence_);
++        authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++        publishAuthorityStatus(authority_status_state_, "adapter_epoch_requires_cancel_all");
++        return;
++      }
++      if (authority_adapter_epoch_ != 0 && retired_adapter_epochs_.size() >= 64)
++      {
++        revokeAuthority("adapter_epoch_retirement_overflow", authority_adapter_epoch_,
++                        authority_scan_goal_sequence_);
++        authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++        publishAuthorityStatus(authority_status_state_, "adapter_epoch_retirement_overflow");
++        return;
++      }
++      retireAdapterEpoch(authority_adapter_epoch_);
++      authority_adapter_epoch_ = epoch;
++      last_scan_goal_sequence_ = 0;
++      last_scan_goal_fingerprint_.clear();
++    }
++
++    if (sequence < last_scan_goal_sequence_)
++    {
++      revokeAuthority("scan_goal_sequence_rollback", epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "scan_goal_sequence_rollback");
++      return;
++    }
++    if (sequence == last_scan_goal_sequence_)
++    {
++      if (fingerprint != last_scan_goal_fingerprint_)
++      {
++        revokeAuthority("scan_goal_sequence_conflict", epoch, sequence);
++        authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++        publishAuthorityStatus(authority_status_state_, "scan_goal_sequence_conflict");
++        return;
++      }
++      last_authority_goal_steady_ = SteadyClock::now();
++      publishAuthorityStatus(authority_status_state_, authority_status_detail_);
++      return;
++    }
++
++    // Consume the sequence before semantic validation: a corrected payload
++    // must use a strictly newer sequence and cannot reuse a rejected number.
++    last_scan_goal_sequence_ = sequence;
++    last_scan_goal_fingerprint_ = fingerprint;
++    last_authority_goal_steady_ = SteadyClock::now();
++
++    if (msg->operation == hand_up_follow_scan_adapter::ScanGoal::OP_CANCEL_ALL)
++    {
++      revokeAuthority("cancel_all_ack", epoch, sequence);
++      authority_apply_armed_ = true;
++      return;
++    }
++
++    if (msg->operation == hand_up_follow_scan_adapter::ScanGoal::OP_CANCEL)
++    {
++      const bool exact = !authority_goal_active_ ||
++                         (msg->goal.manager_epoch == authority_manager_epoch_ &&
++                          msg->goal.revision == authority_goal_revision_ &&
++                          msg->goal.goal_generation == authority_goal_generation_);
++      revokeAuthority(exact ? "cancel_ack" : "cancel_authority_mismatch", epoch, sequence);
++      authority_apply_armed_ = exact;
++      return;
++    }
++
++    if (msg->operation != hand_up_follow_scan_adapter::ScanGoal::OP_APPLY ||
++        !authority_apply_armed_ || authority_goal_active_)
++    {
++      revokeAuthority("apply_requires_cancel_ack", epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "apply_requires_cancel_ack");
++      return;
++    }
++    authority_apply_armed_ = false;
++
++    const hand_up_follow::PlannerGoal &goal = msg->goal;
++    const bool motion_mode = goal.mode == hand_up_follow::PlannerGoal::MODE_FOLLOW ||
++                             goal.mode == hand_up_follow::PlannerGoal::MODE_APPROACH;
++    const geometry_msgs::Point &goal_position = goal.goal_pose.position;
++    const Eigen::Vector3d requested_goal(
++        goal_position.x, goal_position.y, goal_position.z);
++    const double odom_age = steadyAgeSeconds(last_odom_steady_);
++    const bool odom_fresh = have_odom_ && odom_age >= 0.0 &&
++                            odom_age <= authority_odom_timeout_;
++    const bool sensor_fresh = planner_manager_ && planner_manager_->grid_map_ &&
++        planner_manager_->grid_map_->sensorFresh(authority_sensor_timeout_);
++    const bool coordinate_bounded =
++        std::abs(goal_position.x) <= authority_max_coordinate_abs_ &&
++        std::abs(goal_position.y) <= authority_max_coordinate_abs_ &&
++        std::abs(goal_position.z) <= authority_max_coordinate_abs_;
++    const bool distance_bounded = odom_fresh &&
++        (requested_goal - odom_pos_).norm() <= authority_max_goal_distance_;
++    const bool valid_goal =
++        msg->operation == hand_up_follow_scan_adapter::ScanGoal::OP_APPLY &&
++        goal.valid && goal.state == hand_up_follow::PlannerGoal::STATE_ACTIVE &&
++        !goal.goal_reached && motion_mode &&
++        goal.target_state == hand_up_follow::PlannerGoal::TARGET_TRACKED &&
++        goal.header.frame_id == "odom" && !goal.header.stamp.isZero() &&
++        goal.manager_epoch != 0 && goal.revision != 0 &&
++        goal.sequence != 0 && goal.goal_generation != 0 &&
++        finitePose(goal.goal_pose) && coordinate_bounded && distance_bounded &&
++        sensor_fresh;
++    if (!valid_goal)
++    {
++      revokeAuthority("apply_goal_invalid", epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "apply_goal_invalid");
++      return;
++    }
++
++    // A new dispatch is a hard trajectory barrier even inside the same goal
++    // generation. No trajectory may be published until planning from this
++    // exact envelope succeeds.
++    have_target_ = false;
++    have_new_target_ = false;
++    trigger_ = false;
++    authority_goal_active_ = true;
++    authority_adapter_epoch_ = epoch;
++    authority_scan_goal_sequence_ = sequence;
++    authority_manager_epoch_ = goal.manager_epoch;
++    authority_goal_revision_ = goal.revision;
++    authority_bound_goal_sequence_ = goal.sequence;
++    authority_goal_generation_ = goal.goal_generation;
++    authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_PLANNING;
++    authority_status_detail_ = "goal_accepted";
++
++    geometry_msgs::PoseStampedPtr native_goal(new geometry_msgs::PoseStamped);
++    native_goal->header = goal.header;
++    native_goal->pose = goal.goal_pose;
++    rvizGoalCallback(native_goal);
++    if (!have_target_)
++    {
++      revokeAuthority("goal_planning_rejected", epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "goal_planning_rejected");
++      return;
++    }
++    publishAuthorityStatus(authority_status_state_, authority_status_detail_);
++  }
++
++  void SCANReplanFSM::publishAuthorityStatus(uint8_t state,
++                                             const std::string &detail)
++  {
++    if (!authority_mode_ || !authority_status_pub_)
++      return;
++    const double odom_age = steadyAgeSeconds(last_odom_steady_);
++    const bool odom_fresh = have_odom_ && odom_age >= 0.0 &&
++                            odom_age <= authority_odom_timeout_;
++    const bool sensor_fresh = planner_manager_ && planner_manager_->grid_map_ &&
++                              planner_manager_->grid_map_->sensorFresh(authority_sensor_timeout_);
++
++    hand_up_follow_scan_adapter::ScanPlannerStatus status;
++    status.header.stamp = ros::Time::now();
++    status.header.frame_id = "odom";
++    status.planner_epoch = planner_epoch_;
++    status.sequence = ++authority_status_sequence_;
++    status.adapter_epoch = authority_adapter_epoch_;
++    status.scan_goal_sequence = authority_scan_goal_sequence_;
++    status.manager_epoch = authority_manager_epoch_;
++    status.goal_revision = authority_goal_revision_;
++    status.bound_goal_sequence = authority_bound_goal_sequence_;
++    status.goal_generation = authority_goal_generation_;
++    status.trajectory_sequence = authority_active_trajectory_sequence_;
++    status.native_trajectory_id = authority_native_trajectory_id_;
++    status.state = state;
++    status.valid = state != hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++    status.goal_active = authority_goal_active_;
++    status.trajectory_active = authority_goal_active_ &&
++                               authority_active_trajectory_sequence_ != 0 &&
++                               state == hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ACTIVE;
++    status.odom_fresh = odom_fresh;
++    status.sensor_fresh = sensor_fresh;
++    status.detail = detail;
++    authority_status_pub_.publish(status);
++  }
++
++  void SCANReplanFSM::authorityStatusCallback(const ros::WallTimerEvent &)
++  {
++    if (!authority_mode_)
++      return;
++
++    if (authority_goal_active_)
++    {
++      const double goal_age = steadyAgeSeconds(last_authority_goal_steady_);
++      if (goal_age < 0.0 || goal_age > authority_goal_timeout_)
++      {
++        const uint64_t epoch = authority_adapter_epoch_;
++        const uint64_t sequence = authority_scan_goal_sequence_;
++        revokeAuthority("authority_goal_stale", epoch, sequence);
++        authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++        publishAuthorityStatus(authority_status_state_, "authority_goal_stale");
++        return;
++      }
++      const double odom_age = steadyAgeSeconds(last_odom_steady_);
++      const bool odom_fresh = have_odom_ && odom_age >= 0.0 &&
++                              odom_age <= authority_odom_timeout_;
++      const bool sensor_fresh = planner_manager_ && planner_manager_->grid_map_ &&
++                                planner_manager_->grid_map_->sensorFresh(authority_sensor_timeout_);
++      if (!odom_fresh || !sensor_fresh)
++      {
++        const uint64_t epoch = authority_adapter_epoch_;
++        const uint64_t sequence = authority_scan_goal_sequence_;
++        const std::string reason = odom_fresh ? "authority_sensor_stale" : "authority_odom_stale";
++        revokeAuthority(reason, epoch, sequence);
++        authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++        publishAuthorityStatus(authority_status_state_, reason);
++        return;
++      }
++    }
++    publishAuthorityStatus(authority_status_state_, authority_status_detail_);
++  }
++
++  void SCANReplanFSM::publishBoundTrajectory(const scan_planner::Bspline &bspline,
++                                             double duration,
++                                             const std::string &detail)
++  {
++    if (!authority_mode_ || !authority_goal_active_ ||
++        authority_manager_epoch_ == 0 || authority_goal_generation_ == 0)
++      return;
++    const double goal_age = steadyAgeSeconds(last_authority_goal_steady_);
++    const double odom_age = steadyAgeSeconds(last_odom_steady_);
++    const bool goal_fresh = goal_age >= 0.0 &&
++                            goal_age <= authority_goal_timeout_;
++    const bool odom_fresh = odom_age >= 0.0 &&
++                            odom_age <= authority_odom_timeout_;
++    const bool sensor_fresh = planner_manager_ && planner_manager_->grid_map_ &&
++                              planner_manager_->grid_map_->sensorFresh(
++                                  authority_sensor_timeout_);
++    if (!goal_fresh || !odom_fresh || !sensor_fresh)
++    {
++      const uint64_t epoch = authority_adapter_epoch_;
++      const uint64_t sequence = authority_scan_goal_sequence_;
++      const std::string reason = !goal_fresh ? "trajectory_goal_lease_stale"
++                                 : !odom_fresh ? "trajectory_odom_lease_stale"
++                                               : "trajectory_sensor_lease_stale";
++      revokeAuthority(reason, epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, reason);
++      return;
++    }
++    if (!std::isfinite(duration) || duration <= 0.0)
++    {
++      const uint64_t epoch = authority_adapter_epoch_;
++      const uint64_t sequence = authority_scan_goal_sequence_;
++      revokeAuthority("trajectory_duration_invalid", epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "trajectory_duration_invalid");
++      return;
++    }
++
++    hand_up_follow_scan_adapter::ScanTrajectory trajectory;
++    trajectory.header.stamp = bspline.start_time;
++    trajectory.header.frame_id = "odom";
++    trajectory.planner_epoch = planner_epoch_;
++    trajectory.trajectory_sequence = ++authority_trajectory_sequence_;
++    trajectory.adapter_epoch = authority_adapter_epoch_;
++    trajectory.scan_goal_sequence = authority_scan_goal_sequence_;
++    trajectory.manager_epoch = authority_manager_epoch_;
++    trajectory.goal_revision = authority_goal_revision_;
++    trajectory.bound_goal_sequence = authority_bound_goal_sequence_;
++    trajectory.goal_generation = authority_goal_generation_;
++    trajectory.valid = true;
++    trajectory.native_trajectory_id = bspline.traj_id;
++    trajectory.duration = ros::Duration(duration);
++    trajectory.order = bspline.order;
++    trajectory.knots = bspline.knots;
++    trajectory.control_points = bspline.pos_pts;
++    trajectory.yaw_points = bspline.yaw_pts;
++    trajectory.yaw_dt = bspline.yaw_dt;
++    trajectory.detail = detail;
++    authority_trajectory_pub_.publish(trajectory);
++
++    authority_native_trajectory_id_ = bspline.traj_id;
++    authority_active_trajectory_sequence_ = trajectory.trajectory_sequence;
++    authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ACTIVE;
++    authority_status_detail_ = detail;
++    publishAuthorityStatus(authority_status_state_, authority_status_detail_);
++  }
++
+   void SCANReplanFSM::waypointCallback(const nav_msgs::PathConstPtr &msg)
+   {
+     if (!msg || msg->poses.empty())
+@@ -444,12 +923,14 @@ namespace scan_planner
+     odom_orient_.z() = msg->pose.pose.orientation.z;
+ 
+     have_odom_ = true;
++    last_odom_steady_ = SteadyClock::now();
+     publishSelfInflationMarker();
+   }
+ 
+   void SCANReplanFSM::go2ExecutionFrozenCallback(const std_msgs::BoolConstPtr &msg)
+   {
+     go2_execution_frozen_ = msg->data;
++    last_execution_frozen_steady_ = SteadyClock::now();
+   }
+ 
+   void SCANReplanFSM::updateLocalTrajTimeFreeze()
+@@ -461,6 +942,14 @@ namespace scan_planner
+     if (dt <= 0.0 || dt > 0.2)
+       return;
+ 
++    if (go2_execution_frozen_)
++    {
++      const double frozen_age = steadyAgeSeconds(
++          last_execution_frozen_steady_);
++      if (frozen_age < 0.0 || frozen_age > execution_frozen_timeout_)
++        go2_execution_frozen_ = false;
++    }
++
+     LocalTrajData *info = &planner_manager_->local_data_;
+     if (go2_execution_frozen_ && info->start_time_.toSec() > 1e-5)
+       info->start_time_ += ros::Duration(dt);
+@@ -689,8 +1178,14 @@ namespace scan_planner
+         }
+ 
+         have_target_ = false;
+-
+-        changeFSMExecState(WAIT_TARGET, "FSM");
++        if (authority_mode_ && authority_goal_active_)
++        {
++          const uint64_t epoch = authority_adapter_epoch_;
++          const uint64_t sequence = authority_scan_goal_sequence_;
++          revokeAuthority("trajectory_complete", epoch, sequence);
++        }
++        else
++          changeFSMExecState(WAIT_TARGET, "FSM");
+         return;
+       }
+       else if ((end_pt_ - pos).norm() < no_replan_thresh_)
+@@ -935,6 +1430,7 @@ namespace scan_planner
+       }
+ 
+       bspline_pub_.publish(bspline);
++      publishBoundTrajectory(bspline, info->duration_, "trajectory_active");
+ 
+       visualization_->displayOptimalTraj(info->position_traj_, 0);
+     }
+@@ -975,6 +1471,15 @@ namespace scan_planner
+ 
+     bspline_pub_.publish(bspline);
+ 
++    if (authority_mode_)
++    {
++      const uint64_t epoch = authority_adapter_epoch_;
++      const uint64_t sequence = authority_scan_goal_sequence_;
++      revokeAuthority("planner_emergency_stop", epoch, sequence);
++      authority_status_state_ = hand_up_follow_scan_adapter::ScanPlannerStatus::STATE_ERROR;
++      publishAuthorityStatus(authority_status_state_, "planner_emergency_stop");
++    }
++
+     return true;
+   }
+ 

@@ -129,7 +129,9 @@ class FollowStatusNode:
         status.visual_valid = visual is not None and visual.valid and visual_age <= self.stale_age
         status.owner_valid = owner is not None and owner.valid and owner_age <= self.stale_age
         status.armed, status.emergency_stop = armed, emergency_stop
-        status.output_vx, status.output_wz = output.linear.x, output.angular.z
+        status.output_vx = output.linear.x
+        status.output_vy = output.linear.y
+        status.output_wz = output.angular.z
         status.task_age = task_age
         status.action_age = action_age
         if task is not None:
@@ -166,7 +168,9 @@ class FollowStatusNode:
             status.target_distance = math.hypot(x, y)
             status.target_bearing = math.atan2(y, x)
         if command is not None:
-            status.requested_vx, status.requested_wz = command.vx, command.wz
+            status.requested_vx = command.vx
+            status.requested_vy = command.vy
+            status.requested_wz = command.wz
         if emergency_stop:
             status.stop_reason = "emergency_stop"
         elif not armed:

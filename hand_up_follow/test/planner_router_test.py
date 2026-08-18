@@ -67,6 +67,7 @@ class PlannerRouterTest(unittest.TestCase):
         return (message is not None
                 and not message.has_target
                 and abs(message.vx) <= EPSILON
+                and abs(message.vy) <= EPSILON
                 and abs(message.wz) <= EPSILON)
 
     @staticmethod
@@ -120,6 +121,7 @@ class PlannerRouterTest(unittest.TestCase):
                     and command.has_target
                     and command.target_state == FollowCommand.TARGET_TRACKED
                     and abs(command.vx - vx) <= EPSILON
+                    and abs(command.vy) <= EPSILON
                     and abs(command.wz - wz) <= EPSILON
                     and abs(command.target_cx - 0.40) <= EPSILON
                     and abs(command.target_h - 0.65) <= EPSILON)
@@ -164,6 +166,16 @@ class PlannerRouterTest(unittest.TestCase):
         started = time.monotonic()
         self.publish_repeated(message)
         self.require_zero_after(started, label)
+        terminal = self.latest_command()
+        self.assertTrue(
+            self.is_zero(terminal),
+            "%s terminal heartbeat was not sanitized" % label)
+        self.assertEqual(
+            terminal.mode, message.mode,
+            "%s terminal heartbeat lost behavior mode" % label)
+        self.assertEqual(
+            terminal.target_state, message.target_state,
+            "%s terminal heartbeat lost target state" % label)
         self.wait_until(
             lambda: (self.latest_status() is not None
                      and self.latest_status().state
@@ -206,6 +218,10 @@ class PlannerRouterTest(unittest.TestCase):
         self.assertFalse(status.command_fresh)
         self.assertFalse(status.command_valid)
         self.assertEqual(status.expected_goal_generation, 0)
+        self.assertEqual(
+            status.authority_mode, PlannerStatus.AUTHORITY_BOOTSTRAP)
+        self.assertTrue(status.authority_ready)
+        self.assertFalse(status.goal_fresh)
 
         # A fresh command from the active backend is passed through without
         # changing its behavior metadata or planar velocity.
@@ -264,19 +280,27 @@ class PlannerRouterTest(unittest.TestCase):
             self.make_command(0, wz=float("inf")),
             ("finite", "inf", "invalid"), "infinite velocity")
 
-        # FollowCommand cannot represent lateral velocity in phase one. The
-        # router must reject it instead of silently dropping a safe trajectory
-        # component computed by a future planner.
+        # FollowCommand now represents lateral velocity, but direct_p keeps the
+        # fail-closed default until a profile explicitly enables vy.
         self.require_rejection(
             self.make_command(0, vy=0.10),
             ("lateral", "vy", "unsupported"), "unsupported lateral velocity")
+
+        nonzero_bootstrap = self.make_command(0)
+        nonzero_bootstrap.backend_epoch = 10
+        self.require_rejection(
+            nonzero_bootstrap,
+            ("bootstrap", "authority", "nonzero"),
+            "nonzero bootstrap authority field")
 
         self.require_rejection(
             self.make_command(1),
             ("generation", "mismatch", "unexpected"),
             "goal generation mismatch")
 
-        future = rospy.Time.now() + rospy.Duration(0.50)
+        # Keep this inside command_timeout so the old cache-on-reject bug
+        # would become active as ROS time catches up during the zero window.
+        future = rospy.Time.now() + rospy.Duration(0.12)
         self.require_rejection(
             self.make_command(0, stamp=future),
             ("future", "stamp", "clock"), "future source stamp")

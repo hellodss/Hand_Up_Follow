@@ -1,0 +1,47 @@
+# Stage 3A/3B observes SCAN-Planner without granting it motion authority.
+planning_frame: odom
+base_frame: base_link
+sensor_type: lidar
+sensor_frame: lidar
+sensor_pose_child_frame: lidar
+sensor_pose_sensor_max_skew: 0.10
+
+goal_timeout: 0.5
+odom_timeout: 0.3
+sensor_timeout: 0.3
+sensor_pose_timeout: 0.3
+raw_command_timeout: 0.2
+max_raw_linear_speed: 10.0
+max_raw_angular_speed: 10.0
+future_stamp_tolerance: 0.1
+publish_rate: 10.0
+max_revoke_latency: 0.25
+require_sensor: true
+require_sensor_pose: true
+
+# Goal bridge throttling. These affect only the isolated native SCAN goal.
+min_publish_interval: 0.25
+goal_position_threshold: 0.25
+goal_yaw_threshold: 0.35
+max_republish_interval: 1.0
+
+# Stage 3B trajectory observer. The native Bspline has no frame or goal token;
+# these settings only validate and visualize the pinned odom-frame runtime.
+# Diagnostic expectation for replanning cadence only. It does not invalidate
+# a one-shot trajectory that is still inside its knot-derived execution span.
+trajectory_update_timeout: 1.0
+trajectory_expiry_grace: 0.25
+fsm_timeout: 0.3
+execution_frozen_timeout: 0.3
+occupancy_timeout: 1.0
+trajectory_sample_interval: 0.10
+max_trajectory_duration: 30.0
+max_trajectory_coordinate_abs: 1000000.0
+max_serialized_bytes: 4194304
+max_control_points: 4096
+max_path_samples: 500
+
+# Subscribing makes the pinned grid map traverse roughly four million voxels
+# for each published inflated cloud. Keep it off except during short,
+# intentional map/resource measurements.
+observe_occupancy: false

@@ -1,0 +1,64 @@
+# Phase 3C is an isolated, generation-bound candidate profile.  It is loaded
+# only by scan_authority_bridge_node and scan_trajectory_tracker_node; the
+# optional patched SCAN runtime remains in a separate overlay.
+planning_frame: odom
+base_frame: base_link
+command_frame: base_link
+
+# PlannerGoal -> ScanGoal cancel/apply handshake.
+goal_timeout: 0.20
+dispatch_timeout: 0.20
+status_timeout: 0.20
+future_stamp_tolerance: 0.1
+publish_rate: 50.0
+retry_interval: 0.05
+goal_position_threshold: 0.20
+goal_yaw_threshold: 0.30
+max_dispatch_interval: 1.0
+max_goal_distance: 20.0
+max_coordinate_abs: 1000000.0
+max_revoke_latency: 0.25
+
+# Bound-trajectory lifecycle and odometry checks.
+control_rate: 50.0
+planner_status_timeout: 0.20
+odom_timeout: 0.20
+trajectory_expiry_grace: 0.2
+max_trajectory_duration: 30.0
+max_trajectory_coordinate_abs: 1000000.0
+max_control_points: 4096
+duration_tolerance: 0.001
+max_trajectory_speed: 1.0
+max_trajectory_acceleration: 2.0
+
+# Independent 2D trajectory tracker.  The router and final controller impose
+# their own equal-or-tighter limits before the isolated Twist is published.
+lookahead_time: 0.5
+kp_position: 0.8
+kp_yaw: 1.5
+heading_error_threshold: 0.8
+max_heading_freeze_duration: 1.0
+finish_distance: 0.15
+max_tracking_error: 1.0
+max_vertical_error: 0.5
+max_tilt: 0.75
+max_vx: 0.25
+max_vy: 0.15
+max_wz: 0.60
+max_planar_speed: 0.30
+max_accel_vx: 0.40
+max_accel_vy: 0.30
+max_accel_wz: 1.20
+allow_reverse: false
+
+# Optional independent sensor leases.  The patched planner already reports
+# odom_fresh/sensor_fresh in its ordered status.  Direct subscriptions remain
+# off until the real sensor timestamp association is validated end to end.
+require_sensor: false
+require_sensor_pose: false
+sensor_type: lidar
+sensor_frame: lidar
+sensor_pose_child_frame: lidar
+sensor_timeout: 0.20
+sensor_pose_timeout: 0.20
+sensor_pose_sensor_max_skew: 0.1

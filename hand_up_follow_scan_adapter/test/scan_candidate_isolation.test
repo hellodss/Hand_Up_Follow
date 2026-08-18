@@ -1,0 +1,74 @@
+<launch>
+  <!-- Full candidate command boundary using only synthetic planner data. -->
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_candidate.launch">
+    <arg name="scan_candidate_enabled" value="true"/>
+    <arg name="scan_candidate_required" value="false"/>
+    <arg name="planner_goal_topic" value="/scan_candidate_isolation/goal"/>
+    <arg name="odom_topic" value="/scan_candidate_isolation/odom"/>
+    <arg name="scan_authority_goal_topic"
+         value="/scan_candidate_isolation/authority_goal"/>
+    <arg name="scan_bound_trajectory_topic"
+         value="/scan_candidate_isolation/bound_trajectory"/>
+    <arg name="scan_authority_status_topic"
+         value="/scan_candidate_isolation/authority_status"/>
+    <arg name="scan_execution_frozen_topic"
+         value="/scan_candidate_isolation/execution_frozen"/>
+    <arg name="scan_candidate_command_topic"
+         value="/scan_candidate_isolation/command"/>
+    <arg name="scan_authority_diagnostics_topic"
+         value="/scan_candidate_isolation/authority_diagnostics"/>
+    <arg name="scan_candidate_diagnostics_topic"
+         value="/scan_candidate_isolation/candidate_diagnostics"/>
+  </include>
+
+  <node pkg="hand_up_follow" type="planner_router_node.py"
+        name="planner_router_node" output="screen" required="true">
+    <rosparam command="load"
+              file="$(find hand_up_follow)/config/visual_range.yaml"/>
+    <param name="planner_backend" value="scan_planner"/>
+    <param name="planner_shadow_backend" value="none"/>
+    <param name="planner_authority_mode" value="goal_bound"/>
+    <param name="planner_allow_vy" value="true" type="bool"/>
+    <param name="planner_max_vx" value="0.25"/>
+    <param name="planner_max_vy" value="0.15"/>
+    <param name="planner_max_wz" value="0.60"/>
+    <param name="planner_command_timeout" value="0.15"/>
+    <param name="planner_goal_timeout" value="0.20"/>
+    <param name="planner_rate" value="60.0"/>
+    <param name="planner_status_rate" value="30.0"/>
+    <param name="planner_max_revoke_latency" value="0.25"/>
+    <remap from="follow/planner/active_command"
+           to="/scan_candidate_isolation/command"/>
+    <remap from="follow/planner/goal"
+           to="/scan_candidate_isolation/goal"/>
+    <remap from="follow/command"
+           to="/scan_candidate_isolation/follow_command"/>
+    <remap from="follow/planner/status"
+           to="/scan_candidate_isolation/router_status"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="follow_controller_node.py"
+        name="follow_controller_node" output="screen" required="true">
+    <rosparam command="load"
+              file="$(find hand_up_follow)/config/visual_range.yaml"/>
+    <param name="rate" value="60.0"/>
+    <param name="smooth_alpha" value="1.0"/>
+    <param name="max_vx" value="0.25"/>
+    <param name="max_vy" value="0.15"/>
+    <param name="max_wz" value="0.60"/>
+    <param name="max_accel_vx" value="20.0"/>
+    <param name="max_accel_vy" value="20.0"/>
+    <param name="max_accel_wz" value="40.0"/>
+    <param name="command_timeout" value="0.15"/>
+    <param name="armed_on_start" value="false"/>
+    <remap from="follow/command"
+           to="/scan_candidate_isolation/follow_command"/>
+    <remap from="cmd_vel" to="/follow/test_cmd_vel"/>
+  </node>
+
+  <test test-name="scan_candidate_isolation"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_candidate_isolation_test.py" time-limit="65">
+    <param name="prefix" value="/scan_candidate_isolation"/>
+  </test>
+</launch>

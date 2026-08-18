@@ -1,0 +1,41 @@
+<launch>
+  <!-- This process starts under simulated time so the harness can freeze
+       /clock without affecting any other rostest. -->
+  <param name="/use_sim_time" value="true"/>
+
+  <node pkg="hand_up_follow" type="tracking_goal_manager_node.py"
+        name="tracking_goal_manager_frozen_clock" output="screen"
+        required="true">
+    <param name="planner_goal_frame" value="odom"/>
+    <param name="planner_goal_base_frame" value="base_link"/>
+    <param name="planner_goal_odom_child_frame" value="base_link"/>
+    <param name="planner_goal_rate" value="50.0"/>
+    <param name="planner_goal_timeout" value="0.15"/>
+    <param name="planner_goal_odom_timeout" value="0.15"/>
+    <param name="planner_goal_tf_timeout" value="0.03"/>
+    <param name="planner_goal_future_stamp_tolerance" value="0.05"/>
+    <param name="planner_goal_standoff_distance" value="1.0"/>
+    <param name="planner_goal_distance_tolerance" value="0.10"/>
+    <param name="planner_goal_min_target_distance" value="0.10"/>
+    <param name="planner_goal_max_position_variance" value="2.0"/>
+    <param name="planner_goal_max_target_jump" value="0.50"/>
+    <param name="planner_goal_jump_confirm_timeout" value="0.10"/>
+    <param name="planner_goal_max_target_distance" value="20.0"/>
+    <param name="planner_goal_max_coordinate_abs" value="1000.0"/>
+    <param name="planner_goal_max_revoke_latency" value="0.25"/>
+    <param name="planner_goal_odom_tf_position_tolerance" value="0.10"/>
+    <param name="planner_goal_odom_tf_yaw_tolerance" value="0.15"/>
+    <param name="planner_goal_allow_coasting" value="false"/>
+    <param name="planner_goal_allow_retreat" value="false"/>
+
+    <remap from="follow/selected_target"
+           to="/tracking_goal_frozen_test/selected_target"/>
+    <remap from="odom" to="/tracking_goal_frozen_test/odom"/>
+    <remap from="follow/planner/goal"
+           to="/tracking_goal_frozen_test/goal"/>
+  </node>
+
+  <test test-name="tracking_goal_manager_frozen_clock_contract"
+        pkg="hand_up_follow" type="tracking_goal_manager_frozen_clock_test.py"
+        time-limit="30"/>
+</launch>

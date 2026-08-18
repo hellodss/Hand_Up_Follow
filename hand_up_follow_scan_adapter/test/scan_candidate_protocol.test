@@ -1,0 +1,27 @@
+<launch>
+  <!-- Pure synthetic patched-planner harness.  The test process answers the
+       ScanGoal handshake and emits token-bound status/trajectory messages. -->
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_candidate.launch">
+    <arg name="scan_candidate_enabled" value="true"/>
+    <arg name="planner_goal_topic" value="/scan_candidate_protocol/goal"/>
+    <arg name="odom_topic" value="/scan_candidate_protocol/odom"/>
+    <arg name="scan_authority_goal_topic"
+         value="/scan_candidate_protocol/authority_goal"/>
+    <arg name="scan_bound_trajectory_topic"
+         value="/scan_candidate_protocol/bound_trajectory"/>
+    <arg name="scan_authority_status_topic"
+         value="/scan_candidate_protocol/authority_status"/>
+    <arg name="scan_execution_frozen_topic"
+         value="/scan_candidate_protocol/execution_frozen"/>
+    <arg name="scan_candidate_command_topic"
+         value="/scan_candidate_protocol/command"/>
+    <arg name="scan_authority_diagnostics_topic"
+         value="/scan_candidate_protocol/authority_diagnostics"/>
+    <arg name="scan_candidate_diagnostics_topic"
+         value="/scan_candidate_protocol/candidate_diagnostics"/>
+  </include>
+
+  <test test-name="scan_candidate_protocol"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_candidate_protocol_test.py" time-limit="60"/>
+</launch>

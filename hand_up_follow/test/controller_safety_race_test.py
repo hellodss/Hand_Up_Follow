@@ -18,7 +18,7 @@ ZERO_EPSILON = 1.0e-6
 class ControllerSafetyRaceTest:
     def __init__(self):
         self.lock = threading.RLock()
-        self.command = self.make_command(0.30, 0.20)
+        self.command = self.make_command(0.30, 0.18, 0.20)
         self.velocity_events = []
         self.safety_events = []
 
@@ -30,18 +30,19 @@ class ControllerSafetyRaceTest:
         self.publish_timer = rospy.Timer(rospy.Duration(0.005), self.publish_command)
 
     @staticmethod
-    def make_command(vx, wz):
+    def make_command(vx, vy, wz):
         command = FollowCommand()
         command.mode = FollowCommand.MODE_FOLLOW
         command.has_target = True
         command.target_state = FollowCommand.TARGET_TRACKED
         command.vx = vx
+        command.vy = vy
         command.wz = wz
         return command
 
-    def set_command(self, vx, wz):
+    def set_command(self, vx, vy, wz):
         with self.lock:
-            self.command = self.make_command(vx, wz)
+            self.command = self.make_command(vx, vy, wz)
 
     def publish_command(self, _event):
         with self.lock:
@@ -52,7 +53,8 @@ class ControllerSafetyRaceTest:
         received = time.monotonic()
         with self.lock:
             self.velocity_events.append(
-                (received, float(message.linear.x), float(message.angular.z)))
+                (received, float(message.linear.x),
+                 float(message.linear.y), float(message.angular.z)))
             if len(self.velocity_events) > 4000:
                 del self.velocity_events[:2000]
 
@@ -102,8 +104,11 @@ class ControllerSafetyRaceTest:
 
     def wait_for_motion(self, started, label):
         self.wait_until(
-            lambda: any(abs(vx) > ZERO_EPSILON or abs(wz) > ZERO_EPSILON
-                        for _, vx, wz in self.velocity_since(started)),
+            lambda: any(
+                abs(vx) > ZERO_EPSILON
+                and abs(vy) > ZERO_EPSILON
+                and abs(wz) > ZERO_EPSILON
+                for _, vx, vy, wz in self.velocity_since(started)),
             1.0,
             "%s did not produce motion" % label)
 
@@ -112,8 +117,9 @@ class ControllerSafetyRaceTest:
         while time.monotonic() < deadline and not rospy.is_shutdown():
             events = self.velocity_since(started)
             nonzero = [event for event in events
-                       if abs(event[1]) > ZERO_EPSILON
-                       or abs(event[2]) > ZERO_EPSILON]
+                       if (abs(event[1]) > ZERO_EPSILON
+                           or abs(event[2]) > ZERO_EPSILON
+                           or abs(event[3]) > ZERO_EPSILON)]
             if nonzero:
                 raise AssertionError(
                     "%s published nonzero cmd_vel: %r" % (label, nonzero[0]))
@@ -127,7 +133,9 @@ class ControllerSafetyRaceTest:
     def wait_for_zero_barrier(self, started, label):
         def first_zero():
             for event in self.velocity_since(started):
-                if abs(event[1]) <= ZERO_EPSILON and abs(event[2]) <= ZERO_EPSILON:
+                if (abs(event[1]) <= ZERO_EPSILON
+                        and abs(event[2]) <= ZERO_EPSILON
+                        and abs(event[3]) <= ZERO_EPSILON):
                     return event[0]
             return None
 
@@ -211,22 +219,33 @@ class ControllerSafetyRaceTest:
         self.wait_for_motion(finite_at, "invalid-number test setup")
 
         nan_at = time.monotonic()
-        self.set_command(float("nan"), 0.20)
+        self.set_command(float("nan"), 0.18, 0.20)
         nan_zero = self.wait_for_zero_barrier(nan_at, "NaN command")
         self.require_zero_window(nan_zero, 0.30, "NaN command")
 
         finite_at = time.monotonic()
-        self.set_command(0.30, 0.20)
+        self.set_command(0.30, 0.18, 0.20)
         self.wait_for_motion(finite_at, "finite command after NaN")
 
+        nan_vy_at = time.monotonic()
+        self.set_command(0.30, float("nan"), 0.20)
+        nan_vy_zero = self.wait_for_zero_barrier(
+            nan_vy_at, "NaN lateral command")
+        self.require_zero_window(
+            nan_vy_zero, 0.30, "NaN lateral command")
+
+        finite_at = time.monotonic()
+        self.set_command(0.30, 0.18, 0.20)
+        self.wait_for_motion(finite_at, "finite command after lateral NaN")
+
         inf_at = time.monotonic()
-        self.set_command(0.30, float("inf"))
+        self.set_command(0.30, 0.18, float("inf"))
         inf_zero = self.wait_for_zero_barrier(inf_at, "Inf command")
         self.require_zero_window(inf_zero, 0.30, "Inf command")
 
         self.require(all(math.isfinite(value)
-                         for _, vx, wz in self.velocity_since(inf_zero)
-                         for value in (vx, wz)),
+                         for _, vx, vy, wz in self.velocity_since(inf_zero)
+                         for value in (vx, vy, wz)),
                      "controller propagated a non-finite cmd_vel")
 
 

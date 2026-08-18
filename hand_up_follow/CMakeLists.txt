@@ -6,10 +6,12 @@ find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   message_filters
   message_generation
+  nav_msgs
   rospy
   sensor_msgs
   std_msgs
   tf2_ros
+  tf2_geometry_msgs
   std_srvs
   yolo_msgs
 )
@@ -19,6 +21,7 @@ add_message_files(FILES
   FollowCommand.msg
   FollowStatus.msg
   PlannerCommand.msg
+  PlannerGoal.msg
   PlannerStatus.msg
   RangeState.msg
   ReidCandidate.msg
@@ -47,11 +50,13 @@ catkin_package(CATKIN_DEPENDS
   geometry_msgs
   message_filters
   message_runtime
+  nav_msgs
   rospy
   sensor_msgs
   std_msgs
   std_srvs
   tf2_ros
+  tf2_geometry_msgs
   yolo_msgs
 )
 
@@ -60,6 +65,7 @@ catkin_install_python(PROGRAMS
   scripts/follow_controller_node.py
   scripts/follow_decision_node.py
   scripts/planner_router_node.py
+  scripts/tracking_goal_manager_node.py
   scripts/follow_status_node.py
   scripts/behavior_manager_node.py
   scripts/range_sensor_node.py
@@ -73,7 +79,13 @@ catkin_install_python(PROGRAMS
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
-install(DIRECTORY launch config models
+install(DIRECTORY launch config models docs
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
+)
+
+install(FILES
+  LICENSE
+  README.md
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
 
@@ -90,4 +102,7 @@ if(CATKIN_ENABLE_TESTING)
   add_rostest(test/reid_reacquisition.test)
   add_rostest(test/reid_backend.test)
   add_rostest(test/planner_router.test)
+  add_rostest(test/planner_router_goal_bound.test)
+  add_rostest(test/tracking_goal_manager.test)
+  add_rostest(test/tracking_goal_manager_frozen_clock.test)
 endif()

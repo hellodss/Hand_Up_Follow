@@ -1,0 +1,122 @@
+<launch>
+  <!-- Explicit opt-in runtime for the external, pinned SCAN-Planner overlay.
+       The planning frame is odom: do not introduce a second world authority. -->
+  <arg name="config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_runtime.yaml"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="sensor_type" default="lidar"/>
+  <arg name="sensor_pose_topic" default="/follow/scan/sensor_pose"/>
+  <arg name="cloud_topic" default="/follow/scan/cloud"/>
+  <arg name="cloud_is_world" default="false"/>
+  <arg name="depth_topic" default="/follow/scan/depth"/>
+  <arg name="scan_goal_topic" default="/follow/scan/goal"/>
+  <arg name="scan_bspline_topic" default="/follow/scan/planning/bspline"/>
+  <arg name="scan_execution_frozen_topic"
+       default="/follow/scan/planning/execution_frozen"/>
+
+  <arg name="is_real_world" default="true"/>
+  <!-- false means sensor_pose_topic already describes the actual sensor pose
+       in odom. true applies SCAN's pinned, hardware-specific matrix
+       and must only be used after verifying that exact mounting geometry. -->
+  <arg name="apply_upstream_hardcoded_extrinsic" default="false"/>
+  <arg name="cx" default="317.19183349609375"/>
+  <arg name="cy" default="256.4806823730469"/>
+  <arg name="fx" default="609.5884399414062"/>
+  <arg name="fy" default="609.22021484375"/>
+  <arg name="max_vel" default="0.40"/>
+  <arg name="max_acc" default="0.50"/>
+  <arg name="planning_horizon" default="3.5"/>
+
+  <arg name="controller_time_forward" default="0.8"/>
+  <arg name="controller_heading_error_threshold" default="0.8"/>
+  <arg name="controller_kp_pos" default="0.8"/>
+  <arg name="controller_kp_yaw" default="1.5"/>
+  <arg name="controller_max_vy" default="0.35"/>
+  <arg name="controller_max_vyaw" default="1.0"/>
+  <arg name="controller_finish_dist" default="0.15"/>
+
+  <!-- SCAN currently reads this legacy global parameter. The external
+       adapter/fork must make it private before any active integration. -->
+  <param name="/body_pose_topic" value="$(arg odom_topic)" type="str"/>
+
+  <!-- Do not replace these nodes with SCAN-Planner's run.launch: that launch
+       also starts simulator, robot-description and gait nodes and exposes an
+       unisolated cmd_vel. Loading the adapter-owned YAML inside the node keeps
+       private frame/topic overrides deterministic despite upstream launch's
+       clear_params behavior. -->
+  <node pkg="scan_planner" type="scan_planner_node"
+        name="scan_planner_node" output="screen" clear_params="true">
+    <rosparam command="load" file="$(arg config)"/>
+
+    <!-- Stage 3A supports only odom-frame, single-goal mode. These values are
+         intentionally not launch arguments because SCAN ignores the native
+         PoseStamped frame and would otherwise reinterpret the goal silently. -->
+    <param name="fsm/navi_mode" value="1" type="int"/>
+    <param name="fsm/planning_horizon"
+           value="$(arg planning_horizon)" type="double"/>
+    <param name="fsm/is_real_world" value="$(arg is_real_world)" type="bool"/>
+    <param name="grid_map/frame_id" value="odom" type="str"/>
+    <param name="grid_map/sliding_map_frame_id"
+           value="follow_scan_sliding_map" type="str"/>
+    <param name="grid_map/sensor_type" value="$(arg sensor_type)" type="str"/>
+    <param name="grid_map/cloud_is_world"
+           value="$(arg cloud_is_world)" type="bool"/>
+    <param name="grid_map/need_extrinsic"
+           value="$(arg apply_upstream_hardcoded_extrinsic)" type="bool"/>
+    <param name="grid_map/cx" value="$(arg cx)" type="double"/>
+    <param name="grid_map/cy" value="$(arg cy)" type="double"/>
+    <param name="grid_map/fx" value="$(arg fx)" type="double"/>
+    <param name="grid_map/fy" value="$(arg fy)" type="double"/>
+    <param name="manager/max_vel" value="$(arg max_vel)" type="double"/>
+    <param name="manager/max_acc" value="$(arg max_acc)" type="double"/>
+    <param name="manager/planning_horizon"
+           value="$(arg planning_horizon)" type="double"/>
+    <param name="optimization/max_vel" value="$(arg max_vel)" type="double"/>
+    <param name="optimization/max_acc" value="$(arg max_acc)" type="double"/>
+
+    <remap from="/grid_map/body_pose" to="$(arg odom_topic)"/>
+    <remap from="/grid_map/sensor_pose" to="$(arg sensor_pose_topic)"/>
+    <remap from="/grid_map/cloud" to="$(arg cloud_topic)"/>
+    <remap from="/grid_map/depth" to="$(arg depth_topic)"/>
+    <remap from="/move_base_simple/goal" to="$(arg scan_goal_topic)"/>
+    <remap from="/planning/bspline" to="$(arg scan_bspline_topic)"/>
+    <remap from="/planning/data_display"
+           to="/follow/scan/planning/data_display"/>
+    <remap from="/planning/go2_execution_frozen"
+           to="$(arg scan_execution_frozen_topic)"/>
+    <remap from="/grid_map/occupancy"
+           to="/follow/scan/grid_map/occupancy"/>
+    <remap from="/grid_map/occupancy_inflate"
+           to="/follow/scan/grid_map/occupancy_inflate"/>
+    <remap from="/grid_map/sliding_map_bbox"
+           to="/follow/scan/grid_map/sliding_map_bbox"/>
+    <remap from="/grid_map/unknown"
+           to="/follow/scan/grid_map/unknown"/>
+    <remap from="/grid_map/depth_cloud"
+           to="/follow/scan/grid_map/depth_cloud"/>
+    <remap from="/grid_map/sensor_pose_extrinsic"
+           to="/follow/scan/grid_map/sensor_pose_extrinsic"/>
+  </node>
+
+  <node pkg="scan_planner" type="closed_loop_controller"
+        name="closed_loop_controller" output="screen" clear_params="true">
+    <param name="time_forward"
+           value="$(arg controller_time_forward)" type="double"/>
+    <param name="heading_error_threshold"
+           value="$(arg controller_heading_error_threshold)" type="double"/>
+    <param name="kp_pos" value="$(arg controller_kp_pos)" type="double"/>
+    <param name="kp_yaw" value="$(arg controller_kp_yaw)" type="double"/>
+    <param name="max_vx" value="$(arg max_vel)" type="double"/>
+    <param name="max_vy" value="$(arg controller_max_vy)" type="double"/>
+    <param name="max_vyaw" value="$(arg controller_max_vyaw)" type="double"/>
+    <param name="finish_dist"
+           value="$(arg controller_finish_dist)" type="double"/>
+
+    <remap from="planning/bspline" to="$(arg scan_bspline_topic)"/>
+    <remap from="planning/go2_execution_frozen"
+           to="$(arg scan_execution_frozen_topic)"/>
+    <!-- Intentionally not an argument: an untrusted launch override must not
+         turn the native unstamped Twist into /cmd_vel or test_cmd_vel. -->
+    <remap from="cmd_vel" to="/follow/scan/raw_cmd_vel"/>
+  </node>
+</launch>

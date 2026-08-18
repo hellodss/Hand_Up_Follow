@@ -1,0 +1,7 @@
+<launch>
+  <!-- Pure contract checks: no network, build, overlay mutation, or ROS node
+       from SCAN-Planner is involved. -->
+  <test test-name="scan_overlay_contract"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_overlay_contract_test.py" time-limit="20"/>
+</launch>

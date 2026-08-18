@@ -1,0 +1,5 @@
+repositories:
+  scan_planner:
+    type: git
+    url: https://github.com/wuyi2121/SCAN-Planner.git
+    version: 348e8a590a50a5a6bbab8d8c6dcfd171f009be26

@@ -1,0 +1,43 @@
+<launch>
+  <!-- Explicit, overlay-only acceptance harness.  It is intentionally NOT
+       registered in CMake because scan_planner remains an optional external
+       dependency.  Run only after sourcing Noetic -> follow_ws -> scan_ws. -->
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_shadow.launch">
+    <arg name="scan_shadow_enabled" value="true"/>
+    <arg name="planner_goal_topic" value="/scan_overlay_smoke/planner_goal"/>
+    <arg name="odom_topic" value="/scan_overlay_smoke/odom"/>
+    <arg name="sensor_pose_topic" value="/scan_overlay_smoke/sensor_pose"/>
+    <arg name="sensor_frame" value="lidar"/>
+    <arg name="sensor_pose_child_frame" value="lidar"/>
+    <arg name="cloud_topic" value="/scan_overlay_smoke/cloud"/>
+    <arg name="scan_goal_topic" value="/follow/scan/goal"/>
+    <arg name="observe_occupancy" value="false"/>
+  </include>
+
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_runtime.launch">
+    <arg name="odom_topic" value="/scan_overlay_smoke/odom"/>
+    <arg name="sensor_type" value="lidar"/>
+    <arg name="sensor_pose_topic" value="/scan_overlay_smoke/sensor_pose"/>
+    <arg name="cloud_topic" value="/scan_overlay_smoke/cloud"/>
+    <arg name="scan_goal_topic" value="/follow/scan/goal"/>
+    <arg name="max_vel" value="0.25"/>
+    <arg name="max_acc" value="0.35"/>
+    <arg name="planning_horizon" value="2.0"/>
+  </include>
+
+  <test test-name="scan_overlay_smoke"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_overlay_smoke_test.py" time-limit="100">
+    <param name="startup_timeout" value="35.0"/>
+    <param name="run_fault_checks" value="true"/>
+    <param name="input_publish_rate" value="10.0"/>
+    <param name="resource_stabilization_seconds" value="3.0"/>
+    <param name="resource_sample_seconds" value="5.0"/>
+    <param name="max_total_rss_mb" value="1800.0"/>
+    <!-- Six-core Jetson synthetic-shadow guards. Aggregate 100% is one fully
+         occupied logical CPU; the normalized guard remains portable. -->
+    <param name="max_total_cpu_percent" value="500.0"/>
+    <param name="max_normalized_cpu_percent" value="85.0"/>
+    <param name="min_available_memory_mb" value="384.0"/>
+  </test>
+</launch>

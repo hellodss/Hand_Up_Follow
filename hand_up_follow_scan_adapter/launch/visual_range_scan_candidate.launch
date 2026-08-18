@@ -1,0 +1,96 @@
+<launch>
+  <!-- Explicit Phase-3C visual candidate wrapper.  Even when enabled, the
+       only Twist output is the core controller's isolated test topic. -->
+  <arg name="scan_candidate_enabled" default="false"/>
+  <arg name="config" default="$(find hand_up_follow)/config/visual_range.yaml"/>
+  <arg name="scan_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_candidate.yaml"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="planner_goal_topic" default="/follow/planner/goal"/>
+
+  <arg name="video_device" default="/dev/video0"/>
+  <arg name="model"
+       default="$(find hand_up_follow)/models/pose/yolov8n-pose.engine"/>
+  <arg name="device" default="cuda:0"/>
+  <arg name="use_debug" default="true"/>
+
+  <arg name="sensor_type" default="lidar"/>
+  <arg name="sensor_frame" default="lidar"/>
+  <arg name="sensor_pose_child_frame" default="lidar"/>
+  <arg name="sensor_pose_topic" default="/follow/scan/sensor_pose"/>
+  <arg name="cloud_topic" default="/follow/scan/cloud"/>
+  <arg name="depth_topic" default="/follow/scan/depth"/>
+  <arg name="scan_authority_goal_topic"
+       default="/follow/scan/authority_goal"/>
+  <arg name="scan_bound_trajectory_topic"
+       default="/follow/scan/planning/bound_trajectory"/>
+  <arg name="scan_authority_status_topic"
+       default="/follow/scan/planning/authority_status"/>
+  <arg name="scan_execution_frozen_topic"
+       default="/follow/scan/planning/execution_frozen"/>
+  <arg name="scan_candidate_command_topic"
+       default="/follow/planner/scan_planner/command"/>
+
+  <!-- Default-off means no camera, perception, core-control, or adapter node
+       is started at all.  Enabling this dedicated wrapper is an explicit
+       isolated-candidate action. -->
+  <group if="$(arg scan_candidate_enabled)">
+  <include file="$(find hand_up_follow)/launch/visual_range_follow.launch">
+    <arg name="config" value="$(arg config)"/>
+    <arg name="video_device" value="$(arg video_device)"/>
+    <arg name="model" value="$(arg model)"/>
+    <arg name="device" value="$(arg device)"/>
+    <arg name="use_debug" value="$(arg use_debug)"/>
+    <arg name="planner_command_topic"
+         value="$(arg scan_candidate_command_topic)"/>
+    <arg name="planner_backend" value="scan_planner"/>
+    <arg name="planner_shadow_backend" value="none"/>
+    <arg name="planner_authority_mode" value="goal_bound"/>
+    <arg name="planner_allow_vy" value="true"/>
+    <arg name="planner_max_vx" value="0.25"/>
+    <arg name="planner_max_vy" value="0.15"/>
+    <arg name="planner_max_wz" value="0.60"/>
+    <arg name="planner_command_timeout" value="0.15"/>
+    <arg name="planner_goal_timeout" value="0.15"/>
+    <arg name="planner_goal_rate" value="50.0"/>
+    <arg name="use_tracking_goal_manager" value="true"/>
+    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="planner_goal_topic" value="$(arg planner_goal_topic)"/>
+    <arg name="controller_max_vx" value="0.25"/>
+    <arg name="controller_max_vy" value="0.15"/>
+    <arg name="controller_max_wz" value="0.60"/>
+    <arg name="controller_max_accel_vx" value="0.40"/>
+    <arg name="controller_max_accel_vy" value="0.30"/>
+    <arg name="controller_max_accel_wz" value="1.20"/>
+    <arg name="controller_command_timeout" value="0.15"/>
+    <!-- Deliberately literal: this wrapper cannot target the robot topic. -->
+    <arg name="cmd_vel_topic" value="/follow/test_cmd_vel"/>
+  </include>
+
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_candidate.launch">
+    <arg name="scan_candidate_enabled" value="true"/>
+    <arg name="config" value="$(arg scan_config)"/>
+    <arg name="planner_goal_topic" value="$(arg planner_goal_topic)"/>
+    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="sensor_type" value="$(arg sensor_type)"/>
+    <arg name="require_sensor" value="true"/>
+    <arg name="require_sensor_pose" value="true"/>
+    <arg name="sensor_frame" value="$(arg sensor_frame)"/>
+    <arg name="sensor_pose_child_frame"
+         value="$(arg sensor_pose_child_frame)"/>
+    <arg name="sensor_pose_topic" value="$(arg sensor_pose_topic)"/>
+    <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="depth_topic" value="$(arg depth_topic)"/>
+    <arg name="scan_authority_goal_topic"
+         value="$(arg scan_authority_goal_topic)"/>
+    <arg name="scan_bound_trajectory_topic"
+         value="$(arg scan_bound_trajectory_topic)"/>
+    <arg name="scan_authority_status_topic"
+         value="$(arg scan_authority_status_topic)"/>
+    <arg name="scan_execution_frozen_topic"
+         value="$(arg scan_execution_frozen_topic)"/>
+    <arg name="scan_candidate_command_topic"
+         value="$(arg scan_candidate_command_topic)"/>
+  </include>
+  </group>
+</launch>

@@ -13,6 +13,7 @@ uint8 mode
 bool has_target
 uint8 target_state
 float32 vx
+float32 vy
 float32 wz
 float32 target_cx
 float32 target_h

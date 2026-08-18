@@ -14,8 +14,10 @@ float32 selected_age
 float32 target_distance
 float32 target_bearing
 float32 requested_vx
+float32 requested_vy
 float32 requested_wz
 float32 output_vx
+float32 output_vy
 float32 output_wz
 bool armed
 bool emergency_stop

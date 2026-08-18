@@ -30,6 +30,24 @@
   <arg name="planner_command_topic" default="/follow/planner/direct_p/command"/>
   <arg name="planner_backend" default="direct_p"/>
   <arg name="planner_shadow_backend" default="none"/>
+  <arg name="planner_authority_mode" default="bootstrap"/>
+  <arg name="planner_allow_vy" default="false"/>
+  <arg name="planner_max_vx" default="0.40"/>
+  <arg name="planner_max_vy" default="0.20"/>
+  <arg name="planner_max_wz" default="0.96"/>
+  <arg name="planner_command_timeout" default="0.5"/>
+  <arg name="planner_goal_timeout" default="0.5"/>
+  <arg name="planner_goal_rate" default="10.0"/>
+  <arg name="use_tracking_goal_manager" default="false"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="planner_goal_topic" default="/follow/planner/goal"/>
+  <arg name="controller_max_vx" default="0.4"/>
+  <arg name="controller_max_vy" default="0.0"/>
+  <arg name="controller_max_wz" default="0.96"/>
+  <arg name="controller_max_accel_vx" default="0.8"/>
+  <arg name="controller_max_accel_vy" default="0.8"/>
+  <arg name="controller_max_accel_wz" default="2.0"/>
+  <arg name="controller_command_timeout" default="0.5"/>
   <arg name="config" default="$(find hand_up_follow)/config/visual_range.yaml"/>
   <arg name="use_owner_target" default="false"/>
   <arg name="use_uwb_placeholder" default="false"/>
@@ -72,6 +90,29 @@
     <arg name="planner_command_topic" value="$(arg planner_command_topic)"/>
     <arg name="planner_backend" value="$(arg planner_backend)"/>
     <arg name="planner_shadow_backend" value="$(arg planner_shadow_backend)"/>
+    <arg name="planner_authority_mode" value="$(arg planner_authority_mode)"/>
+    <arg name="planner_allow_vy" value="$(arg planner_allow_vy)"/>
+    <arg name="planner_max_vx" value="$(arg planner_max_vx)"/>
+    <arg name="planner_max_vy" value="$(arg planner_max_vy)"/>
+    <arg name="planner_max_wz" value="$(arg planner_max_wz)"/>
+    <arg name="planner_command_timeout"
+         value="$(arg planner_command_timeout)"/>
+    <arg name="planner_goal_timeout" value="$(arg planner_goal_timeout)"/>
+    <arg name="planner_goal_rate" value="$(arg planner_goal_rate)"/>
+    <arg name="use_tracking_goal_manager" value="$(arg use_tracking_goal_manager)"/>
+    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="planner_goal_topic" value="$(arg planner_goal_topic)"/>
+    <arg name="controller_max_vx" value="$(arg controller_max_vx)"/>
+    <arg name="controller_max_vy" value="$(arg controller_max_vy)"/>
+    <arg name="controller_max_wz" value="$(arg controller_max_wz)"/>
+    <arg name="controller_max_accel_vx"
+         value="$(arg controller_max_accel_vx)"/>
+    <arg name="controller_max_accel_vy"
+         value="$(arg controller_max_accel_vy)"/>
+    <arg name="controller_max_accel_wz"
+         value="$(arg controller_max_accel_wz)"/>
+    <arg name="controller_command_timeout"
+         value="$(arg controller_command_timeout)"/>
     <arg name="image_width" value="$(arg image_width)"/>
     <arg name="image_height" value="$(arg image_height)"/>
     <arg name="use_owner_target" value="$(arg use_owner_target)"/>

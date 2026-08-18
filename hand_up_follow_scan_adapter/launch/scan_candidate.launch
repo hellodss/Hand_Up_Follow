@@ -1,0 +1,84 @@
+<launch>
+  <!-- Generation-aware candidate pipeline.  It publishes PlannerCommand only;
+       neither node has a Twist publisher.  The patched SCAN runtime is an
+       explicit, separately sourced launch and is never pulled in here. -->
+  <arg name="scan_candidate_enabled" default="false"/>
+  <!-- Tests may set this false to inject a node death without roslaunch
+       terminating the whole harness. Production keeps fail-fast semantics. -->
+  <arg name="scan_candidate_required" default="true"/>
+  <arg name="config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_candidate.yaml"/>
+
+  <arg name="planner_goal_topic" default="/follow/planner/goal"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="sensor_type" default="lidar"/>
+  <arg name="require_sensor" default="false"/>
+  <arg name="require_sensor_pose" default="false"/>
+  <arg name="sensor_frame" default="lidar"/>
+  <arg name="sensor_pose_child_frame" default="lidar"/>
+  <arg name="sensor_pose_topic" default="/follow/scan/sensor_pose"/>
+  <arg name="cloud_topic" default="/follow/scan/cloud"/>
+  <arg name="depth_topic" default="/follow/scan/depth"/>
+
+  <arg name="scan_authority_goal_topic"
+       default="/follow/scan/authority_goal"/>
+  <arg name="scan_bound_trajectory_topic"
+       default="/follow/scan/planning/bound_trajectory"/>
+  <arg name="scan_authority_status_topic"
+       default="/follow/scan/planning/authority_status"/>
+  <arg name="scan_execution_frozen_topic"
+       default="/follow/scan/planning/execution_frozen"/>
+  <arg name="scan_candidate_command_topic"
+       default="/follow/planner/scan_planner/command"/>
+  <arg name="scan_authority_diagnostics_topic"
+       default="/follow/scan/authority_bridge/diagnostics"/>
+  <arg name="scan_candidate_diagnostics_topic"
+       default="/follow/scan/candidate/diagnostics"/>
+
+  <group if="$(arg scan_candidate_enabled)">
+    <node pkg="hand_up_follow_scan_adapter"
+          type="scan_authority_bridge_node.py"
+          name="scan_authority_bridge_node" output="screen"
+          required="$(arg scan_candidate_required)">
+      <rosparam command="load" file="$(arg config)"/>
+      <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
+      <remap from="follow/scan/planning/authority_status"
+             to="$(arg scan_authority_status_topic)"/>
+      <remap from="follow/scan/authority_goal"
+             to="$(arg scan_authority_goal_topic)"/>
+      <remap from="follow/scan/authority_bridge/diagnostics"
+             to="$(arg scan_authority_diagnostics_topic)"/>
+    </node>
+
+    <node pkg="hand_up_follow_scan_adapter"
+          type="scan_trajectory_tracker_node.py"
+          name="scan_trajectory_tracker_node" output="screen"
+          required="$(arg scan_candidate_required)">
+      <rosparam command="load" file="$(arg config)"/>
+      <param name="sensor_type" value="$(arg sensor_type)" type="str"/>
+      <param name="require_sensor" value="$(arg require_sensor)" type="bool"/>
+      <param name="require_sensor_pose"
+             value="$(arg require_sensor_pose)" type="bool"/>
+      <param name="sensor_frame" value="$(arg sensor_frame)" type="str"/>
+      <param name="sensor_pose_child_frame"
+             value="$(arg sensor_pose_child_frame)" type="str"/>
+      <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
+      <remap from="odom" to="$(arg odom_topic)"/>
+      <remap from="sensor/pose" to="$(arg sensor_pose_topic)"/>
+      <remap from="sensor/cloud" to="$(arg cloud_topic)"/>
+      <remap from="sensor/depth" to="$(arg depth_topic)"/>
+      <remap from="follow/scan/planning/bound_trajectory"
+             to="$(arg scan_bound_trajectory_topic)"/>
+      <remap from="follow/scan/authority_goal"
+             to="$(arg scan_authority_goal_topic)"/>
+      <remap from="follow/scan/planning/authority_status"
+             to="$(arg scan_authority_status_topic)"/>
+      <remap from="follow/planner/scan_planner/command"
+             to="$(arg scan_candidate_command_topic)"/>
+      <remap from="follow/scan/planning/execution_frozen"
+             to="$(arg scan_execution_frozen_topic)"/>
+      <remap from="follow/scan/candidate/diagnostics"
+             to="$(arg scan_candidate_diagnostics_topic)"/>
+    </node>
+  </group>
+</launch>

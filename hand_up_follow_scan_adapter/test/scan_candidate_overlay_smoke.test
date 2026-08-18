@@ -1,0 +1,155 @@
+<launch>
+  <!--
+    Explicit Phase-3C acceptance harness for the patched overlay only.
+
+    This file is deliberately not registered with CTest.  It must be invoked
+    after sourcing, in order:
+      /opt/ros/noetic/setup.bash
+      /home/sfnj/follow_ws/devel/setup.bash
+      /home/sfnj/scan_candidate_ws/devel/setup.bash
+
+    The test process independently verifies the exact package and executable
+    paths before it can arm the controller.  The only Twist destination is the
+    literal isolated topic /follow/test_cmd_vel.
+  -->
+  <arg name="prefix" default="/scan_candidate_overlay_smoke"/>
+  <arg name="adapter_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_candidate.yaml"/>
+  <arg name="runtime_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_runtime.yaml"/>
+
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_candidate_runtime.launch">
+    <arg name="config" value="$(arg runtime_config)"/>
+    <arg name="odom_topic" value="$(arg prefix)/odom"/>
+    <arg name="sensor_type" value="lidar"/>
+    <arg name="sensor_pose_topic" value="$(arg prefix)/sensor_pose"/>
+    <arg name="cloud_topic" value="$(arg prefix)/cloud"/>
+    <arg name="scan_authority_goal_topic"
+         value="$(arg prefix)/authority_goal"/>
+    <arg name="scan_bound_trajectory_topic"
+         value="$(arg prefix)/bound_trajectory"/>
+    <arg name="scan_authority_status_topic"
+         value="$(arg prefix)/authority_status"/>
+    <arg name="scan_execution_frozen_topic"
+         value="$(arg prefix)/execution_frozen"/>
+    <arg name="max_vel" value="0.25"/>
+    <arg name="max_acc" value="0.35"/>
+    <arg name="planning_horizon" value="2.0"/>
+    <!-- SCAN's authority status timer runs at 0.10 s.  A 0.10 s planner
+         lease plus the independent 0.15 s tracker/router paths below leaves
+         measurable headroom under the hard 0.25 s zero-Twist ceiling. -->
+    <arg name="authority_goal_timeout" value="0.10"/>
+    <arg name="authority_odom_timeout" value="0.10"/>
+    <arg name="authority_sensor_timeout" value="0.10"/>
+    <arg name="execution_frozen_timeout" value="0.10"/>
+  </include>
+
+  <!-- A deliberate respawn gap makes node death observable as a lease
+       failure.  The production launch remains unchanged. -->
+  <node pkg="hand_up_follow_scan_adapter"
+        type="scan_authority_bridge_node.py"
+        name="scan_authority_bridge_node" output="screen"
+        respawn="true" respawn_delay="2.50">
+    <rosparam command="load" file="$(arg adapter_config)"/>
+    <param name="goal_timeout" value="0.15"/>
+    <param name="status_timeout" value="0.15"/>
+    <!-- Keep this fault-injection run free of the normal periodic replan
+         barrier.  Otherwise an unrelated 1 Hz CANCEL could satisfy a
+         process-death zero-Twist assertion by coincidence. -->
+    <param name="max_dispatch_interval" value="120.0"/>
+    <remap from="follow/planner/goal" to="$(arg prefix)/goal"/>
+    <remap from="follow/scan/planning/authority_status"
+           to="$(arg prefix)/authority_status"/>
+    <remap from="follow/scan/authority_goal"
+           to="$(arg prefix)/authority_goal"/>
+    <remap from="follow/scan/authority_bridge/diagnostics"
+           to="$(arg prefix)/authority_diagnostics"/>
+  </node>
+
+  <node pkg="hand_up_follow_scan_adapter"
+        type="scan_trajectory_tracker_node.py"
+        name="scan_trajectory_tracker_node" output="screen"
+        respawn="true" respawn_delay="2.50">
+    <rosparam command="load" file="$(arg adapter_config)"/>
+    <!-- These direct wall leases are the bounded fallback when the planner
+         or bridge process disappears before SCAN can publish a revocation. -->
+    <param name="goal_timeout" value="0.15"/>
+    <param name="dispatch_timeout" value="0.15"/>
+    <param name="planner_status_timeout" value="0.15"/>
+    <param name="odom_timeout" value="0.15"/>
+    <param name="sensor_timeout" value="0.15"/>
+    <param name="sensor_pose_timeout" value="0.15"/>
+    <!-- Direct sensor leases are enabled here specifically so this smoke
+         harness can prove sensor and sensor-pose dropout revocation. -->
+    <param name="require_sensor" value="true" type="bool"/>
+    <param name="require_sensor_pose" value="true" type="bool"/>
+    <param name="sensor_type" value="lidar" type="str"/>
+    <remap from="follow/planner/goal" to="$(arg prefix)/goal"/>
+    <remap from="odom" to="$(arg prefix)/odom"/>
+    <remap from="sensor/pose" to="$(arg prefix)/sensor_pose"/>
+    <remap from="sensor/cloud" to="$(arg prefix)/cloud"/>
+    <remap from="follow/scan/planning/bound_trajectory"
+           to="$(arg prefix)/bound_trajectory"/>
+    <remap from="follow/scan/authority_goal"
+           to="$(arg prefix)/authority_goal"/>
+    <remap from="follow/scan/planning/authority_status"
+           to="$(arg prefix)/authority_status"/>
+    <remap from="follow/planner/scan_planner/command"
+           to="$(arg prefix)/command"/>
+    <remap from="follow/scan/planning/execution_frozen"
+           to="$(arg prefix)/execution_frozen"/>
+    <remap from="follow/scan/candidate/diagnostics"
+           to="$(arg prefix)/candidate_diagnostics"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="planner_router_node.py"
+        name="planner_router_node" output="screen" required="true">
+    <rosparam command="load"
+              file="$(find hand_up_follow)/config/visual_range.yaml"/>
+    <param name="planner_backend" value="scan_planner" type="str"/>
+    <param name="planner_shadow_backend" value="none" type="str"/>
+    <param name="planner_authority_mode" value="goal_bound" type="str"/>
+    <param name="planner_allow_vy" value="true" type="bool"/>
+    <param name="planner_max_vx" value="0.25"/>
+    <param name="planner_max_vy" value="0.15"/>
+    <param name="planner_max_wz" value="0.60"/>
+    <param name="planner_command_timeout" value="0.15"/>
+    <param name="planner_goal_timeout" value="0.15"/>
+    <param name="planner_rate" value="60.0"/>
+    <param name="planner_status_rate" value="30.0"/>
+    <param name="planner_max_revoke_latency" value="0.25"/>
+    <remap from="follow/planner/active_command" to="$(arg prefix)/command"/>
+    <remap from="follow/planner/goal" to="$(arg prefix)/goal"/>
+    <remap from="follow/command" to="$(arg prefix)/follow_command"/>
+    <remap from="follow/planner/status" to="$(arg prefix)/router_status"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="follow_controller_node.py"
+        name="follow_controller_node" output="screen" required="true">
+    <rosparam command="load"
+              file="$(find hand_up_follow)/config/visual_range.yaml"/>
+    <param name="rate" value="60.0"/>
+    <param name="smooth_alpha" value="1.0"/>
+    <param name="max_vx" value="0.25"/>
+    <param name="max_vy" value="0.15"/>
+    <param name="max_wz" value="0.60"/>
+    <param name="max_accel_vx" value="20.0"/>
+    <param name="max_accel_vy" value="20.0"/>
+    <param name="max_accel_wz" value="40.0"/>
+    <param name="command_timeout" value="0.15"/>
+    <param name="armed_on_start" value="false" type="bool"/>
+    <remap from="follow/command" to="$(arg prefix)/follow_command"/>
+    <!-- Safety invariant: do not turn this into a launch argument. -->
+    <remap from="cmd_vel" to="/follow/test_cmd_vel"/>
+  </node>
+
+  <test test-name="scan_candidate_overlay_smoke"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_candidate_overlay_smoke_test.py" time-limit="220">
+    <param name="prefix" value="$(arg prefix)"/>
+    <param name="startup_timeout" value="55.0"/>
+    <param name="recovery_timeout" value="22.0"/>
+    <param name="stop_timeout" value="0.25"/>
+    <param name="input_publish_rate" value="30.0"/>
+  </test>
+</launch>

@@ -151,22 +151,54 @@ lost_velocity_decay: 0.85
 lost_max_vx: 0.10
 lost_max_wz: 0.30
 
+# Optional odom-frame tracking goal. The launch default keeps this producer
+# disabled; goal_bound mode connects its topic to the router authority gate.
+planner_goal_frame: odom
+planner_goal_base_frame: base_link
+planner_goal_odom_child_frame: base_link
+planner_goal_rate: 10.0
+planner_goal_timeout: 0.5
+planner_goal_odom_timeout: 0.3
+planner_goal_tf_timeout: 0.05
+planner_goal_future_stamp_tolerance: 0.1
+planner_goal_standoff_distance: 1.2
+planner_goal_distance_tolerance: 0.15
+planner_goal_min_target_distance: 0.10
+planner_goal_max_position_variance: 4.0
+planner_goal_max_target_jump: 1.0
+planner_goal_jump_confirm_timeout: 0.5
+planner_goal_max_target_distance: 20.0
+planner_goal_max_coordinate_abs: 1000000.0
+planner_goal_max_revoke_latency: 0.25
+planner_goal_odom_tf_position_tolerance: 0.10
+planner_goal_odom_tf_yaw_tolerance: 0.15
+planner_goal_allow_coasting: false
+planner_goal_allow_retreat: false
+
 # Replaceable planner backend contract. direct_p remains the only active
 # backend until a local-planner adapter passes shadow and isolated tests.
 planner_backend: direct_p
 planner_shadow_backend: none
+planner_authority_mode: bootstrap
 planner_expected_goal_generation: 0
 planner_command_timeout: 0.5
 planner_future_stamp_tolerance: 0.1
 planner_command_frame: base_link
 planner_status_rate: 10.0
 planner_rate: 25.0
+planner_max_revoke_latency: 0.25
+planner_allow_vy: false
 planner_vy_epsilon: 0.0001
+planner_max_vx: 0.40
+planner_max_vy: 0.20
+planner_max_wz: 0.96
 
 rate: 25.0
 smooth_alpha: 0.2
 command_timeout: 0.5
 armed_on_start: false
 status_rate: 10.0
+max_vy: 0.0
 max_accel_vx: 0.8
+max_accel_vy: 0.8
 max_accel_wz: 2.0

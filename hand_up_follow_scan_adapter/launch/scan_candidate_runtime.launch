@@ -1,0 +1,119 @@
+<launch>
+  <!-- Explicit opt-in runtime for the generation-aware SCAN patch.  This
+       launch starts the planner only.  The legacy closed_loop_controller is
+       intentionally absent: scan_trajectory_tracker_node is the sole
+       candidate controller and still has no direct Twist output. -->
+  <arg name="config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_runtime.yaml"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="sensor_type" default="lidar"/>
+  <arg name="sensor_pose_topic" default="/follow/scan/sensor_pose"/>
+  <arg name="cloud_topic" default="/follow/scan/cloud"/>
+  <arg name="cloud_is_world" default="false"/>
+  <arg name="depth_topic" default="/follow/scan/depth"/>
+
+  <!-- The patched planner uses these absolute names.  Keep every remap
+       explicit so roslaunch inspection can prove the authority boundary. -->
+  <arg name="scan_authority_goal_topic"
+       default="/follow/scan/authority_goal"/>
+  <arg name="scan_bound_trajectory_topic"
+       default="/follow/scan/planning/bound_trajectory"/>
+  <arg name="scan_authority_status_topic"
+       default="/follow/scan/planning/authority_status"/>
+  <arg name="scan_execution_frozen_topic"
+       default="/follow/scan/planning/execution_frozen"/>
+
+  <arg name="is_real_world" default="true"/>
+  <arg name="apply_upstream_hardcoded_extrinsic" default="false"/>
+  <arg name="cx" default="317.19183349609375"/>
+  <arg name="cy" default="256.4806823730469"/>
+  <arg name="fx" default="609.5884399414062"/>
+  <arg name="fy" default="609.22021484375"/>
+  <arg name="max_vel" default="0.40"/>
+  <arg name="max_acc" default="0.50"/>
+  <arg name="planning_horizon" default="3.5"/>
+  <arg name="authority_goal_timeout" default="0.30"/>
+  <arg name="authority_odom_timeout" default="0.20"/>
+  <arg name="authority_sensor_timeout" default="0.20"/>
+  <arg name="execution_frozen_timeout" default="0.20"/>
+
+  <!-- The patched package retains this upstream global parameter. -->
+  <param name="/body_pose_topic" value="$(arg odom_topic)" type="str"/>
+
+  <node pkg="scan_planner" type="scan_planner_node"
+        name="scan_planner_node" output="screen" clear_params="true">
+    <rosparam command="load" file="$(arg config)"/>
+
+    <param name="fsm/navi_mode" value="1" type="int"/>
+    <!-- Literal true is the patched binary's opt-in switch. Without it the
+         node retains the legacy PoseStamped contract and candidate launch
+         must fail rather than silently losing token binding. -->
+    <param name="fsm/authority_mode" value="true" type="bool"/>
+    <param name="fsm/authority_goal_timeout"
+           value="$(arg authority_goal_timeout)" type="double"/>
+    <param name="fsm/authority_odom_timeout"
+           value="$(arg authority_odom_timeout)" type="double"/>
+    <param name="fsm/authority_sensor_timeout"
+           value="$(arg authority_sensor_timeout)" type="double"/>
+    <param name="fsm/execution_frozen_timeout"
+           value="$(arg execution_frozen_timeout)" type="double"/>
+    <param name="fsm/authority_max_goal_distance"
+           value="20.0" type="double"/>
+    <param name="fsm/authority_max_coordinate_abs"
+           value="1000000.0" type="double"/>
+    <param name="fsm/planning_horizon"
+           value="$(arg planning_horizon)" type="double"/>
+    <param name="fsm/is_real_world" value="$(arg is_real_world)" type="bool"/>
+    <param name="grid_map/frame_id" value="odom" type="str"/>
+    <param name="grid_map/sliding_map_frame_id"
+           value="follow_scan_sliding_map" type="str"/>
+    <param name="grid_map/sensor_type" value="$(arg sensor_type)" type="str"/>
+    <param name="grid_map/cloud_is_world"
+           value="$(arg cloud_is_world)" type="bool"/>
+    <param name="grid_map/need_extrinsic"
+           value="$(arg apply_upstream_hardcoded_extrinsic)" type="bool"/>
+    <param name="grid_map/cx" value="$(arg cx)" type="double"/>
+    <param name="grid_map/cy" value="$(arg cy)" type="double"/>
+    <param name="grid_map/fx" value="$(arg fx)" type="double"/>
+    <param name="grid_map/fy" value="$(arg fy)" type="double"/>
+    <param name="manager/max_vel" value="$(arg max_vel)" type="double"/>
+    <param name="manager/max_acc" value="$(arg max_acc)" type="double"/>
+    <param name="manager/planning_horizon"
+           value="$(arg planning_horizon)" type="double"/>
+    <param name="optimization/max_vel" value="$(arg max_vel)" type="double"/>
+    <param name="optimization/max_acc" value="$(arg max_acc)" type="double"/>
+
+    <remap from="/grid_map/body_pose" to="$(arg odom_topic)"/>
+    <remap from="/grid_map/sensor_pose" to="$(arg sensor_pose_topic)"/>
+    <remap from="/grid_map/cloud" to="$(arg cloud_topic)"/>
+    <remap from="/grid_map/depth" to="$(arg depth_topic)"/>
+    <!-- Never feed the legacy, unbound PoseStamped goal in candidate mode. -->
+    <remap from="/move_base_simple/goal"
+           to="/follow/scan/legacy_goal_disabled"/>
+    <remap from="/follow/scan/authority_goal"
+           to="$(arg scan_authority_goal_topic)"/>
+    <remap from="/follow/scan/planning/bound_trajectory"
+           to="$(arg scan_bound_trajectory_topic)"/>
+    <remap from="/follow/scan/planning/authority_status"
+           to="$(arg scan_authority_status_topic)"/>
+    <!-- Native B-spline remains diagnostic-only. -->
+    <remap from="/planning/bspline"
+           to="/follow/scan/candidate/native_bspline_diagnostic"/>
+    <remap from="/planning/data_display"
+           to="/follow/scan/planning/data_display"/>
+    <remap from="/planning/go2_execution_frozen"
+           to="$(arg scan_execution_frozen_topic)"/>
+    <remap from="/grid_map/occupancy"
+           to="/follow/scan/grid_map/occupancy"/>
+    <remap from="/grid_map/occupancy_inflate"
+           to="/follow/scan/grid_map/occupancy_inflate"/>
+    <remap from="/grid_map/sliding_map_bbox"
+           to="/follow/scan/grid_map/sliding_map_bbox"/>
+    <remap from="/grid_map/unknown"
+           to="/follow/scan/grid_map/unknown"/>
+    <remap from="/grid_map/depth_cloud"
+           to="/follow/scan/grid_map/depth_cloud"/>
+    <remap from="/grid_map/sensor_pose_extrinsic"
+           to="/follow/scan/grid_map/sensor_pose_extrinsic"/>
+  </node>
+</launch>

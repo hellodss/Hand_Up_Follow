@@ -9,13 +9,24 @@
 Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。第二阶段在
 不改变默认行为的前提下增加可选 ReID proposal/reacquisition 协议和全局停车屏障。
 
-> 当前状态（2026-08-15）：**感知/会话链、ReID 协议与 OSNet 后端，以及 planner backend 路由边界
-> 均已完成软件级验收**。Jetson 工作区全量编译通过，11 个 rostest 入口串行全量通过
-> （`catkin_test_results`：22 tests、0 errors、0 failures）。任务层同时修复了 TaskState/TaskTarget
+> 当前状态（2026-08-17）：**感知/会话链、ReID 协议与 OSNet 后端、planner backend 路由边界、
+> 隔离的 odom-frame `PlannerGoal` 目标层、SCAN-Planner 3A/3B shadow，以及 3C token-bound
+> candidate 均已完成对应的隔离软件验收**。Jetson 已对当前源码完成 clean rebuild；20/20 个注册
+> rostest 入口串行全量通过（`catkin_test_results`：56 tests、0 errors、0 failures、0 skipped），
+> 生成的 40 份测试 XML 均可解析。任务层同时修复了 TaskState/TaskTarget
 > 跨话题 revision 交接期间 HOLDING 被误判为离开保持区的问题；只有连续、同 revision 的新鲜 HOLD
 > 证据才会进入 ACTION。
 > `0.5.0` 的 `hand_up_follow` 包迁移也已在移走旧 `build/devel` 后完成干净构建与同一套全量回归；
 > 验证时旧 `go2_follow` 包、Python 模块和生成物均不可见。
+> 固定 revision 的 SCAN 已在独立 `/home/sfnj/scan_ws` 中编译并运行真实节点 shadow smoke；
+> B-spline、采样 Path、隔离 raw Twist、资源采样及 planner/controller 断流诊断均通过，
+> 但 SCAN 仍无任何运动权威。
+> 第三阶段 3C 已增加独立的 token-bound SCAN 候选链：patched planner 只产生绑定轨迹，adapter tracker
+> 只产生 `PlannerCommand`，最终只允许经过 router/controller 到 `/follow/test_cmd_vel`。该链默认整体关闭，
+> 不启动原生 controller，也不允许发布真实 `/cmd_vel`。另行显式运行、未注册到 CTest 的真实 patched-overlay
+> candidate smoke 也通过（2 tests、0 errors、0 failures、0 skipped）：它使用 30 Hz 合成 odom、sensor pose
+> 与单点点云，在显式 arm 后仍只输出 `/follow/test_cmd_vel`，并验证 goal/odom/sensor 断流及对
+> bridge/tracker/planner 的 SIGKILL 均在 0.25 s 上限内产生零 Twist。这不是实际传感器或全栈场景验收。
 > Pose TensorRT engine 已实际加载，真实相机下 `/yolo/tracking` 与 `/follow/tracker_image` 约 30 Hz，
 > 并观测到 opaque ByteTrack ID、Pose 关键点、手势 `LOCKED` 会话及授权目标。验证期间
 > `armed=false`，控制输出重映射到 `/follow/test_cmd_vel` 且持续为零，真实 `/cmd_vel` 无发布者。
@@ -39,7 +50,7 @@ flowchart LR
   BYTE -->|同一 raw tracking| TRACK["target_tracker<br/>只跟随会话 tracker_id"]
   SESSION -->|"/follow/target_session"| TRACK
   TRACK -->|"/follow/target_observation"| LOC["target_localization"]
-  RANGE["RangeState<br/>当前 constant 仅测试"] --> LOC
+  RANGE["range_sensor_node<br/>constant 1.2 m 仅测试"] -->|"/follow/range<br/>RangeState"| LOC
   LOC -->|"/follow/visual_candidate<br/>未授权候选"| SESSION
   BYTE -.->|"同源 stamp + frame_id"| REID["reid_backend_node<br/>OSNet / OpenCV-DNN CPU"]
   SESSION -.->|"TargetSession 上下文"| REID
@@ -50,6 +61,14 @@ flowchart LR
   ADAPTER -->|"/follow/owner_target"| BM
   TASK -->|"TaskState + TaskTarget"| BM
   BM -->|"/follow/selected_target"| DEC["follow_decision"]
+  BM -.->|"同一已选目标"| GOAL["tracking_goal_manager<br/>opt-in odom goal"]
+  ODOM["/odom + exact-time TF"] -.-> GOAL
+  GOAL -.->|"PlannerGoal"| SCANA["SCAN adapter<br/>shadow 或 3C candidate"]
+  SCANA -.->|"3B 原生 goal"| SCAN["clean SCAN runtime<br/>shadow only"]
+  SCAN -.->|"B-spline/raw<br/>无权威"| SDIAG["Path + diagnostics"]
+  SCANA -.->|"3C ScanGoal"| PATCH["patched planner<br/>planner only"]
+  PATCH -.->|"bound trajectory + status"| CAND["trajectory tracker<br/>PlannerCommand"]
+  CAND -.->|"goal_bound opt-in"| ROUTER
   DEC -->|"/follow/planner/direct_p/command"| ROUTER["planner_router<br/>后端选择与命令校验"]
   ROUTER -->|"/follow/command"| CTRL["follow_controller"]
   CTRL -->|"/cmd_vel"| BASE["底盘接口"]
@@ -101,9 +120,189 @@ controller 的 armed、急停、超时、限速和加速度门控。
 `command_topic` 继续表示 router 的最终输出，现有 launch 调用语义不变；`planner_command_topic` 表示
 当前后端的内部输入。后端通过 `planner_backend` 显式选择；与当前选择不匹配的 backend 标识、过期/
 未来时间戳、错误 goal generation、非有限速度和无效命令均在 router 处 fail-closed。第一阶段的
-`direct_p` generation 固定为 `0`，`planner_shadow_backend` 也必须保持 `none`；shadow 计算将在后续
-阶段实现。当前 `FollowCommand` 尚未表达横向速度，因此非零 `vy` 不得被静默丢弃。SCAN-Planner 和
-其他规划器将在后续阶段通过同一边界接入；第一阶段不改变默认运动算法。
+`direct_p` generation 固定为 `0`，`planner_shadow_backend` 也必须保持 `none`。当前 router 内的
+shadow 仲裁仍未实现；SCAN 的 3A/3B shadow 计算继续在隔离的 adapter 分支上运行，不进入 router。
+
+`PlannerCommand` 与 `FollowCommand` 现在都端到端表达 `vx/vy/wz`。安全默认仍是
+`planner_authority_mode:=bootstrap`、`planner_allow_vy:=false`、controller `max_vy:=0`，所以
+`direct_p` 行为不变，任何非零横向速度都会 fail-closed。只有专用 SCAN candidate wrapper 显式选择
+`goal_bound`、开启 `vy`，并在 tracker、router、controller 三层分别限幅后，横向命令才可能到达隔离的
+`/follow/test_cmd_vel`。
+
+`goal_bound` 模式不只检查 backend 名称和新鲜度，还要求 `PlannerCommand` 精确绑定当前
+`PlannerGoal` 的 manager epoch、revision、goal sequence 和 generation，并验证 backend epoch、command
+sequence 与 trajectory sequence 单调递增。重复 goal heartbeat 不能延长旧 command 的墙钟 TTL，越界
+`vx/vy/wz`、旧代次、乱序、同序冲突或轨迹重放都会立即撤权。其他规划器可按同一合同接入，默认运动
+算法仍是 `direct_p`。
+
+第二阶段增加默认关闭的 `tracking_goal_manager_node`。它在目标测量时间使用 TF 将已授权的
+`/follow/selected_target` 转换到连续的 `odom` 规划坐标系，结合机器人当时的位姿生成与人物保持安全
+间距的 `PlannerGoal`，并校验目标、里程计、时间戳、TF、跳变及 authority generation。输入无效或超时
+时仍持续发布带原因的 invalid heartbeat。所有核心 launch 都把 manager 与 router 显式接到同一个可重映射
+`planner_goal_topic`；但默认 `bootstrap + direct_p` 不授予 goal-bound 后端权威，因此单独启用 manager
+仍不会改变默认控制行为。专用 3C wrapper 才同时启用 manager、goal-bound router 和 SCAN candidate。
+
+默认安全边界还会拒绝超过 `planner_goal_max_target_distance` 的目标和超过
+`planner_goal_max_coordinate_abs` 的异常坐标。超过 `planner_goal_max_target_jump` 的单次位置跳变不会
+立即成为有效目标；只有同一 authority 在 `planner_goal_jump_confirm_timeout` 窗口内给出连续一致的新位置
+才会确认该跳变，否则保持 invalid。manager 还会在 `/odom` 消息的时间戳上比较其 pose 与同一时刻
+`odom -> child_frame_id` TF；位置或偏航差异超过 `planner_goal_odom_tf_position_tolerance` 或
+`planner_goal_odom_tf_yaw_tolerance` 时拒绝 goal。`planner_goal_max_revoke_latency` 则约束启动配置中的
+发布周期与 TF 等待预算，保证撤销有效目标的最坏响应时间不会因参数组合而被放大。
+
+~~~text
+/follow/selected_target + /odom + TF
+  → tracking_goal_manager（use_tracking_goal_manager:=true 时）
+  → /follow/planner/goal
+      ├── bootstrap/direct_p：不作为命令权威
+      └── 3C goal_bound：作为 token-bound candidate 的授权输入
+~~~
+
+所有入口都可透传 `odom_topic` 和 `planner_goal_topic`；默认分别为 `/odom` 与
+`/follow/planner/goal`。例如只验证目标生成时可使用
+`use_tracking_goal_manager:=true cmd_vel_topic:=/follow/test_cmd_vel`，但在接入真实里程计及
+`odom -> base_link` 历史 TF 前，goal 会按设计保持 invalid；未显式选择 `goal_bound` 时 controller 仍只接受
+默认 direct_p 链路的命令。
+
+第三阶段 3A 通过独立的 `hand_up_follow_scan_adapter` 包建立 SCAN-Planner shadow 边界，
+3B 则在独立 catkin overlay 中实际编译和运行固定 revision。SCAN 源码不 vendor 到核心仓库；
+核心 `hand_up_follow` 的 CMake、
+package 和 launch 均不查找这个可选依赖。adapter-owned wrapper 默认
+`scan_shadow_enabled:=false`；即使开启，也强制 `planner_backend:=direct_p`、
+`planner_shadow_backend:=none`、`use_tracking_goal_manager:=true`，并把现有 controller 输出隔离到
+`/follow/test_cmd_vel`。这里不能把 `planner_shadow_backend` 设置为 `scan_planner`，因为当前 router 对
+非 `none` shadow 配置会 fail-closed，真正的多后端仲裁属于后续阶段。
+
+SCAN 的跟随目标、轨迹、冻结状态和原始速度分别隔离在 `/follow/scan/goal`、
+`/follow/scan/planning/bspline`、`/follow/scan/planning/execution_frozen` 和
+`/follow/scan/raw_cmd_vel`。shadow monitor 只记录健康状态和对比数据，不把 raw Twist 包装成有效
+`PlannerCommand`，也不连接 `/follow/command` 或 `/cmd_vel`。外部 runtime 只能显式启动
+`scan_planner_node` 与 `closed_loop_controller`；planner 参数由 adapter-owned YAML 加载，controller
+参数由 runtime launch 写入，各自在对应节点私有命名空间。固定 revision 仍使用遗留全局参数
+`/body_pose_topic`，runtime launch 只把它指向同一 `/odom`；
+禁止 include 上游 `advanced_param.xml` 或 `run.launch`，因为前者的 `clear_params` 会让外部 frame 覆盖
+产生时序歧义，后者还会
+启动仿真、机器人描述和 gait 节点，并暴露未隔离的 `cmd_vel`。shadow 统一使用 `odom` planning frame。
+3B clean upstream 不具备 goal generation、撤销协议、单调 watchdog 或安全 `vy` 全链路，因此始终不得
+取得运动权威；这些能力只在后述 3C patched candidate 中出现。
+
+3B 新增的 `scan_trajectory_observer_node` 用固定的消息 MD5 和有界解码校验原生
+`scan_planner/Bspline`，以 de Boor 采样发布 `/follow/scan/shadow/trajectory`，并在
+`/follow/scan/shadow/runtime_diagnostics` 报告轨迹、odom、FSM 心跳、冻结状态和 raw Twist
+新鲜度。它不发布 `PlannerCommand` 或 `Twist`。原生 B-spline 没有 Header、frame、goal
+generation 或 cancel ACK，`DataDisp` 也不能表示真实 FSM 状态；因此采样 Path 和健康诊断
+只是观测数据，不是轨迹权威。对 inflated occupancy 的订阅默认关闭，避免为视觉化
+额外触发约 400 万 voxel 的 20 Hz 全图遍历。
+
+### 3B 正式视觉锁定与 SCAN Path 联调
+
+完整视觉链不需要额外的 `camera-only` 入口。正式组合由两个现有 launch 组成：
+`visual_range_scan_shadow.launch` 负责
+`usb_cam -> YOLO Pose/ByteTrack -> TargetSession 举手锁定 -> target localization ->
+behavior -> PlannerGoal -> shadow adapter`，`scan_runtime.launch` 负责 clean SCAN planner、
+隔离的原生 controller 和 B-spline。两者必须接到同一组真实（或外部测试台提供的）`odom`、sensor pose
+与 cloud；`scan_runtime.launch` 本身不会启动相机，visual wrapper 本身也不会隐式启动外部 SCAN overlay。
+
+终端一按 Noetic、`follow_ws`、clean `scan_ws` 的顺序 source 后启动 SCAN：
+
+```bash
+source /opt/ros/noetic/setup.bash
+source /home/sfnj/follow_ws/devel/setup.bash
+source /home/sfnj/scan_ws/devel/setup.bash
+roslaunch hand_up_follow_scan_adapter scan_runtime.launch \
+  odom_topic:=/odom sensor_type:=lidar \
+  sensor_pose_topic:=/lidar/odom cloud_topic:=/lidar/points
+```
+
+终端二使用相同 ROS master 启动完整视觉与 shadow 链：
+
+```bash
+source /opt/ros/noetic/setup.bash
+source /home/sfnj/follow_ws/devel/setup.bash
+roslaunch hand_up_follow_scan_adapter visual_range_scan_shadow.launch \
+  scan_shadow_enabled:=true \
+  odom_topic:=/odom \
+  sensor_pose_topic:=/lidar/odom cloud_topic:=/lidar/points
+```
+
+YOLO/ByteTrack 只提供 Pose 检测与跟踪 ID，真正的运动目标授权来自 `target_session_manager_node`：单手
+满足确认时间/帧数后才产生授权目标。RViz 的 Fixed Frame 设为 `odom`，Path 使用
+`/follow/scan/shadow/trajectory`。正式配置中的 `constant_range: 1.2` 仍只是测距占位；若在测试台使用 3 m
+固定人物距离，应传入单独的测试 YAML，不能同时保留第二个 `/follow/range` 发布者。完整 shadow 联调中
+`/follow/test_cmd_vel` 有 core controller 发布者，但默认 disarmed 且为零；SCAN 原生 Twist 只允许出现在
+`/follow/scan/raw_cmd_vel`，真实 `/cmd_vel` 必须无发布者。
+
+3C 的正式组合则是 default-off 的 `visual_range_scan_candidate.launch` 与 planner-only
+`scan_candidate_runtime.launch`。它输出 token-bound `ScanTrajectory` 和隔离的 candidate command，当前没有
+发布可直接给 RViz 使用的 `nav_msgs/Path`；因此不能把 3B 的无 token Path 描述为 3C 权威轨迹。
+
+### 3B 隔离 RViz 路径演示
+
+在独立 ROS master 中按 Noetic、`follow_ws`、`scan_ws` 的顺序 source 后，可以启动一个不接运动权威的
+合成演示：
+
+```bash
+roslaunch hand_up_follow_scan_adapter scan_shadow_rviz_demo.launch
+```
+
+该入口复用正式的 `range_sensor_node -> target_localization -> behavior_manager ->
+tracking_goal_manager` 链，而不是直接伪造 PlannerGoal。默认持续输出 `3.0 m` 测距和正前方目标，正式配置
+中的保持距离仍为 `1.2 m`、容差 `±0.15 m`，因此初始人物目标约为 `(3.0, 0)`，规划终点约为
+`(1.8, 0)`。假激光点簇位于 lidar 坐标系左前方 `(x=1.0, y=+0.2)`。
+
+RViz 的 Fixed Frame 设为 `odom`，添加以下显示：
+
+- `PointCloud2`：`/follow/scan/demo/cloud`
+- `Path`：`/follow/scan/demo/trajectory`
+- `Pose`：`/follow/scan/demo/native_goal`
+- `Odometry`：`/follow/scan/demo/odom`
+
+Jetson 实测得到 75 个障碍点和 114 点 Path；路径横向范围为 `[-0.240, 0.006] m`，终点约为
+`(1.797, 0.002)`，与障碍中心最小距离为 `0.388 m`。这只证明固定合成输入下能显示绕行几何，不能代替
+真实激光、定位或避障性能验收。演示不启动 core router/follow controller，`/cmd_vel`、
+`/follow/command`、`/follow/test_cmd_vel` 均无发布者；原生速度只保留在无权威的
+`/follow/scan/raw_cmd_vel`。
+
+`scan_runtime.launch` 将原生 controller 的速度输出固定重映射到
+`/follow/scan/raw_cmd_vel`，不提供改写为 `/cmd_vel` 或 `/follow/test_cmd_vel` 的 launch 参数。默认还要求
+传入的 sensor pose 已是 `odom` 中的真实传感器位姿，其 `child_frame_id` 与点云/深度的配置 frame
+一致、测量时间差不超过阈值；上游源码内硬编码的特定安装外参默认关闭，不能代替本机 URDF/TF 标定。
+固定上游 controller 在正常 shadow pipeline 中稳定，但实测显式 `rosnode kill` 的 ROS shutdown
+路径会触发 `boost::lock_error` 并以 -6 退出。该 teardown 缺陷也必须在任何 active 接入前修复。
+
+3C 不修改已验收的 clean `/home/sfnj/scan_ws`。`scan_candidate_overlay.py` 只接受独立、绝对路径且
+basename 固定为 `scan_candidate_ws` 的工作区，并要求上游 commit、origin、六个改动文件以及 bundled
+authority patch 的完整 SHA-256/字节 diff 全部精确匹配。candidate runtime 只启动 patched
+`scan_planner_node`，不启动遗留 `closed_loop_controller`，也不消费未绑定的
+`/move_base_simple/goal`。patched planner 只接受带 adapter epoch/sequence 的 `ScanGoal`，并只发布绑定
+同一 PlannerGoal authority 的 `ScanTrajectory` 和 `ScanPlannerStatus`；原生 B-spline 继续仅供诊断。
+
+adapter 的 `scan_authority_bridge_node` 实施 `CANCEL_ALL/CANCEL/APPLY` 握手。改变 authority 或目标时必须
+先收到 cancel ACK，才能下发新 APPLY；已接受 lease 只重放完全相同的 envelope 和 sequence，不能用
+重放伪造新计划。仅由 `max_dispatch_interval` 到期触发的重派发会等待匹配的 `ACTIVE` trajectory；
+尚处 `PLANNING` 时不会被这个时间条件取消，但超过位置/偏航阈值的目标变化仍可取消 `PLANNING`
+并进入新一轮握手。`scan_trajectory_tracker_node` 独立校验 goal、status、trajectory、odom 和配置的传感器
+lease，以单调墙钟执行绑定 B-spline，输出有序 `PlannerCommand`；专用 visual candidate wrapper 强制要求
+新鲜 sensor measurement 与匹配的 sensor pose。heading gate 时 tracker 是
+`/follow/scan/planning/execution_frozen` 的唯一发布者；新鲜 `true` 只暂停本 tracker 的执行时钟，有限墙钟
+上限到期、话题断流或 tracker 退出都不能单独维持命令权威。
+
+专用 visual candidate wrapper 将 goal manager 提升到 `50 Hz`，并把 manager、router command/goal 与
+controller 的关键 lease 固定为 `0.15 s`；adapter 的最长前置 lease 为 `0.20 s`、worker 为 `50 Hz`。
+启动校验按“lease + worker period”而不是只按 lease 核对 `0.25 s` 撤权上限。
+
+`visual_range_scan_candidate.launch` 默认整体关闭；显式开启时才启动完整核心与 candidate adapter，固定
+`planner_backend:=scan_planner`、`planner_authority_mode:=goal_bound`、横向速度低速限幅和 literal
+`/follow/test_cmd_vel`。它没有可把输出改成 `/cmd_vel` 的参数，controller 仍默认 disarmed。本轮
+Jetson clean current-tree 回归已通过 20/20 个注册入口和全部 56 个测试；synthetic 矩阵覆盖
+cancel/apply barrier、token/trajectory 绑定、status dropout、graph 单发布者、急停和默认 direct_p
+兼容。显式 opt-in 且未注册到 CTest 的 real-candidate smoke 也已在精确 patched overlay 上通过，
+但其 odom、sensor pose 和单点点云仍是合成输入。
+
+这仍只是 isolated candidate，不是 physical active。真实传感器/odom/TF 与完整视觉栈的并发资源、热功耗
+和障碍场景尚未验收，机器人侧 TTL watchdog 与独立近障硬停车尚未实现，3B 发现的 upstream shutdown
+缺陷仍未解决；planner-only candidate smoke 不启动该 legacy controller，不能覆盖这项缺陷。因此任何部署
+launch 都不得把 3C 输出接到真实 `/cmd_vel`。
 
 ## Pose、ByteTrack 与手势会话
 
@@ -239,6 +438,7 @@ visual_range_follow.launch
         ├── task_manager_node（uwb_primary 按配置启用）
         ├── action_executor_node（按配置启用）
         ├── behavior_manager_node
+        ├── tracking_goal_manager_node（可选，PlannerGoal 隔离输出）
         ├── follow_decision_node（direct_p，输出内部 PlannerCommand）
         ├── planner_router_node（/follow/command 唯一发布者）
         ├── follow_controller_node
@@ -249,6 +449,20 @@ visual_range_follow.launch
 <code>follow.launch</code> 为兼容逻辑测试仍默认关闭 target lock，不能把该默认值当作真机部署建议。
 <code>follow_with_vision.launch</code> 是旧命令兼容别名。ReID 默认关闭；`use_reid:=true` 会同时启用
 协议和真实 backend，但 backend 默认 observe-only，且 manager 的自动重关联门仍关闭。
+
+### 当前测距链路（仍保留）
+
+`follow.launch` 仍会启动 `hand_up_follow/scripts/range_sensor_node.py`，由它在 `/follow/range` 发布
+`RangeState`；`target_localization_node` 再把该距离与视觉方位融合成二维 `TrackedTarget`。当前三份默认
+配置使用 `range_source: constant` 和 `constant_range: 1.2`，所以这个节点只是 10 Hz 的链路测试占位；
+只有 `range_source` 恰为 `constant` 时它才将 `available` 置为 true。把参数名改成 `lidar`、`depth` 或
+`uwb` 并不会读取真实硬件。
+
+启用 `visual_range_scan_candidate.launch` 时，它会包含完整的 `visual_range_follow.launch`，因此这个测距
+节点同样存在。SCAN bridge/tracker 不直接订阅 `RangeState`，而是消费上游融合后生成的 `PlannerGoal`；
+`/follow/scan/cloud` 是环境障碍地图输入，不能替代人物测距。接入真实测距驱动前还需要增加一个明确的
+placeholder 启停开关或替换该节点，保证 `/follow/range` 只有一个权威发布者，不能让固定 1.2 m 与真实
+传感器同时发布。
 
 视觉主导入口：
 
@@ -368,7 +582,9 @@ rosservice call /follow/set_armed "data: false"
 - `SafetyState`：控制器发布的 armed、急停与安全状态心跳；执行器另外核验 `/cmd_vel`。
 - `ActionStatus`：动作任务 ID/revision、后端、一次性派发计数、安全门控和执行结果。
 - `SelectedTarget`：同一消息包含策略、行为模式和完整目标。
-- `FollowCommand`：控制器使用的速度意图与安全状态。
+- `PlannerGoal`：`odom` 中带 manager epoch/revision/sequence/generation 的移动跟随点权威。
+- `PlannerCommand`：规划后端输出；goal-bound 模式还绑定 goal 与 backend/command/trajectory 顺序令牌。
+- `FollowCommand`：router 给控制器的 `vx/vy/wz` 速度意图与安全状态；bootstrap 默认禁用 `vy`。
 
 原先 pose、valid、observation 分别回调，可能拼接不同时刻的数据。现在定位与策略输出均为
 原子消息，决策节点只有一个输入。
@@ -482,21 +698,61 @@ IDLE=0, FOLLOW=1, APPROACH=2, HOLD=3, ACTION=4
 
 ## Jetson 软件回归与硬件边界
 
-Jetson 已完成工作区全量编译和 11 个 rostest 入口的串行全量回归：`catkin_test_results` 为
-22 tests、0 errors、0 failures。planner router 回归覆盖正常透传、输入断流、后端/generation/frame/
-时间戳错误、无效或非有限速度，以及当前协议不支持的非零 `vy`。ReID 回归覆盖默认关闭的兼容行为、
+3B 基线在 Jetson 已完成工作区全量编译和 17 个注册 rostest 入口的串行全量回归：
+`catkin_test_results` 为 41 tests、0 errors、0 failures、0 skipped。planner router 回归覆盖正常透传、输入断流、后端/
+generation/frame/时间戳错误、无效或非有限速度，以及 bootstrap 默认拒绝非零 `vy`。PlannerGoal 回归
+覆盖目标测量时刻的精确 TF、standoff 几何、generation/sequence、模式撤权、跳变确认、独立 odom
+断流、odom/TF 位置与偏航不一致，并验证冻结 ROS `/clock` 时缺失精确 TF 仍会按墙钟预算持续发布
+invalid heartbeat。ReID 回归覆盖默认关闭的兼容行为、
 协议重放/乱序、epoch/session/revision 与 gallery/model 变化、缓存源帧、阈值/margin、五帧确认、
 检测权威链完整 Header（含 forged seq）、跨话题 seq 差异、候选上限、observe-only、模型 SHA、
 REIDENTIFYING 全局停车、旧 candidate
 屏障、重关联后新定位恢复，以及 backend/search timeout。真实固定哈希 ONNX 另在 Jetson 上完成加载、
 有限 512 维单位向量和 CPU 延迟冒烟。该记录说明软件与模型运行时验收结果，不应被解释为真人身份
-精度或物理动作验收。
+精度或物理动作验收。四个注册 SCAN adapter 回归分别验证 PlannerGoal bridge 的
+authority/order/TTL、shadow raw Twist 的输入与图隔离、固定 overlay 工具合同，以及原生
+B-spline 有界解码、采样、过期和冻结时钟语义。
+
+3C 已将注册入口扩展到 20 个。新增回归的验收矩阵要求覆盖核心 goal-bound router 的三轴速度、
+authority/generation barrier、乱序、同序冲突、重放锁存与墙钟 TTL，以及 adapter bridge/tracker 握手、
+跨话题两种到达顺序和从 candidate `PlannerCommand` 经 router/controller 到 `/follow/test_cmd_vel` 的
+单发布者隔离。本轮 Jetson clean current-tree 验收中，20/20 个注册入口全部通过；
+`catkin_test_results` 的精确汇总为 56 tests、0 errors、0 failures、0 skipped，40 份结果 XML 均可解析。
+`PlannerCommand/FollowCommand/PlannerStatus` 及 adapter authority 消息均已改变或新增，因此验收前已
+移走旧 `build/devel` 生成物、完成全量重编，并只 source 新工作区，未复用旧消息 MD5。
+
+3C 的真实 patched-overlay candidate smoke 因依赖可选 `/home/sfnj/scan_candidate_ws` 而保持显式运行，
+不注册到 CTest。完成 token-chain 修复后，本轮结果为 2 tests、0 errors、0 failures、0 skipped；
+harness 核验精确 patch/overlay，以 30 Hz 发布合成 odom、sensor pose 和单点点云，显式 arm 后仅允许
+Twist 到
+`/follow/test_cmd_vel`。goal、odom、sensor pose/cloud 断流，以及对 authority bridge、trajectory tracker
+和 patched planner 的 SIGKILL，均在 0.25 s 上限内观察到零 Twist。tracker 重启会产生新的
+`backend_epoch`，因此恢复时必须先推进 `PlannerGoal` revision/generation，再由新 bridge epoch 完成
+`CANCEL_ALL/APPLY` 绑定；不能让新 tracker 继承旧 capability。
+
+最终版本的显式 smoke 连续运行 3 次，每次均为 2 tests、0 errors、0 failures、0 skipped。每个 SIGKILL
+场景都先独立完成 0.25 s 内的下游归零断言，然后才清理该已死亡测试节点遗留的 ROS Master 注册；
+bridge/tracker 恢复还必须确认替代进程已真实重建出站 TCPROS 连接后才接受运动，planner 则在最后被杀且
+有意不再重启。这是规避 ROS1 同一 XML-RPC URI 被复用时陈旧 publisher link 的 smoke-only 编排，
+不是生产环境单节点自动重启承诺。production adapter launch 的 bridge/tracker 均为 `required=true`、
+fail-fast 且不独立 respawn，单独的 patched-planner runtime 同样没有配置 respawn；若未来需要进程级自动
+恢复，supervisor 必须实现等价的注册清理或整组重启屏障。
+
+另外，3B clean runtime 的显式 real-overlay smoke 不注册到 CTest，因为它需要可选
+`/home/sfnj/scan_ws`。
+本次已实际构建并启动固定 SCAN revision：无输入时 raw Twist 全零；合成输入时观察到
+9 条 B-spline、65 点 Path 和约 100 Hz 的隔离 raw Twist。两次 5 秒稳态采样中，5 个节点
+约使用 333--343 MiB RSS 和六核容量的 56--63% CPU，planner 占主要负载。故障注入证明
+planner 死亡后原 controller 仍会继续旧 raw 轨迹，但 observer 会失活；controller 死亡后
+raw/frozen 心跳失活、shadow 命令撤销且速度全零。三个运动权威话题全程无 SCAN
+发布者。这些数据不包含真实激光、YOLO、完整 follow 栈或联合热/功耗，也不代表真实
+避障性能或 active 控制验收。
 
 第一阶段相机、Pose engine、ByteTrack、手势时序和授权门控已经通过真实相机观察；第二阶段已完成
 协议、后端和模型运行时，并完成一次本人/一位旁人的初步分数采样及 4 次隔离自动重关联。该样本量
 仍不足以标定多人同框、相似衣服、遮挡和光照下的误关联率。仓库仍使用 constant range 测试距离，
 且没有真实物理底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
-逐项完成，不能用 22 个软件测试替代。
+逐项完成，不能用 56 个当前软件测试、合成 shadow smoke 或合成 candidate smoke 替代。
 
 ## 项目未来计划
 
@@ -538,10 +794,12 @@ flowchart LR
     K --> V[隔离或真实 cmd_vel]
 ```
 
-移动跟随点生成器应在目标消息的测量时间把目标转换到 `odom`，再生成与人物保持
-`desired_distance` 的跟随点，而不是把人体中心当作导航终点。目标更新应有频率限制、位置滞回和短时
-速度预测，避免移动目标导致规划器频繁取消与重建。被跟随者仍应保留人体安全半径，不能为了到达目标而
-从障碍层中完全删除。
+当前已提供默认关闭的 `tracking_goal_manager`：它在目标消息的测量时间把目标转换到 `odom`，生成与
+人物保持 `planner_goal_standoff_distance` 的跟随点，而不是把人体中心当作导航终点；目标、odom、TF
+或授权失效时输出 invalid heartbeat。默认 bootstrap/direct_p 不把它作为命令权威；只有专用 3C wrapper
+将同一 `PlannerGoal` 接入 token-bound candidate，而且仍止于 `/follow/test_cmd_vel`。接入真实平台前还应
+评估位置滞回、目标速度预测和下游重规划节流，避免移动目标导致规划器频繁取消与重建。被跟随者仍应
+保留人体安全半径，不能为了到达目标而从障碍层中完全删除。
 
 局部避障还必须增加独立的障碍物输入和滚动局部代价地图；当前人物测距不能替代环境感知。第一版可用
 2D 激光雷达，或经过地面、自体和噪声过滤的深度点云，并明确机器人 footprint、膨胀半径、盲区、
@@ -588,8 +846,11 @@ SCAN-Planner 作为三维复杂环境的首选高级后端，但以固定 revisi
 1. UWB 驱动与标准 adapter 可独立并行开发，先完成时间戳、质量、断连和标定契约。
 2. 接入真实 `/odom`、`odom -> base_footprint/base_link` 和全部传感器静态外参。
 3. 接入激光或深度障碍物数据，建立 rolling local costmap、footprint 和碰撞膨胀参数。
-4. 实现 `tracking_goal_manager`，在 `odom` 中维护安全跟随点和目标短时预测。
-5. 先让 SCAN-Planner 在 shadow mode 只计算和记录，不控制底盘；再输出到 `/follow/test_cmd_vel`。
+4. 在真实 odom/TF 上验证现有 `tracking_goal_manager` 的安全跟随点、超时、跳变抑制与 generation，
+   再补充目标短时预测和下游重规划节流。
+5. SCAN-Planner 的 clean shadow 基线、3C token-bound 隔离候选链和独立 patched overlay 合成 smoke
+   已建立。下一步用真实激光、odom 和完整视觉栈验证并发资源/热功耗、故障注入及障碍性能；全程仍只
+   输出 `/follow/test_cmd_vel`，且不能用 planner-only smoke 代替 upstream shutdown 缺陷的修复与验收。
 6. 受控低速场地通过后才连接底盘，随后用同一场景比较 direct_p 与其他 planner；确有全局导航需求时再加 `map` 和
    global planner。
 

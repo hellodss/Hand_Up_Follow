@@ -1,0 +1,2 @@
+# This audited derivative patch is byte-pinned by SHA-256. Do not normalize it.
+hand_up_follow_scan_adapter/patches/scan_planner_authority.patch -whitespace

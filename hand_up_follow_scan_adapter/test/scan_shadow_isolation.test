@@ -1,0 +1,73 @@
+<launch>
+  <!-- SCAN remains a pure observer.  The only velocity authority in this
+       launch is a synthetic direct_p command routed through the production
+       router and controller to an isolated test topic. -->
+  <node pkg="hand_up_follow_scan_adapter"
+        type="scan_shadow_monitor_node.py"
+        name="scan_shadow_monitor_node" output="screen" required="true">
+    <param name="planning_frame" value="odom"/>
+    <param name="base_frame" value="base_link"/>
+    <param name="sensor_type" value="lidar"/>
+    <param name="sensor_frame" value="lidar"/>
+    <param name="sensor_pose_child_frame" value="lidar"/>
+    <param name="sensor_pose_sensor_max_skew" value="0.10"/>
+    <param name="goal_timeout" value="0.30"/>
+    <param name="odom_timeout" value="0.25"/>
+    <param name="sensor_timeout" value="0.25"/>
+    <param name="sensor_pose_timeout" value="0.25"/>
+    <param name="raw_command_timeout" value="0.12"/>
+    <param name="future_stamp_tolerance" value="0.05"/>
+    <param name="publish_rate" value="60.0"/>
+    <param name="max_revoke_latency" value="0.25"/>
+    <param name="require_sensor" value="true"/>
+    <param name="require_sensor_pose" value="true"/>
+    <param name="max_raw_linear_speed" value="10.0"/>
+    <param name="max_raw_angular_speed" value="10.0"/>
+    <param name="allow_coasting" value="false"/>
+    <remap from="follow/planner/goal"
+           to="/scan_shadow_isolation/goal"/>
+    <remap from="odom" to="/scan_shadow_isolation/odom"/>
+    <remap from="sensor/pose" to="/scan_shadow_isolation/sensor_pose"/>
+    <remap from="sensor/cloud" to="/scan_shadow_isolation/cloud"/>
+    <remap from="follow/scan/raw_cmd_vel"
+           to="/scan_shadow_isolation/raw_cmd_vel"/>
+    <remap from="follow/planner/scan_planner/shadow_command"
+           to="/scan_shadow_isolation/shadow_command"/>
+    <remap from="follow/planner/scan_planner/status"
+           to="/scan_shadow_isolation/shadow_status"/>
+    <remap from="follow/scan/diagnostics"
+           to="/scan_shadow_isolation/diagnostics"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="planner_router_node.py"
+        name="planner_router_node" output="screen" required="true">
+    <param name="planner_backend" value="direct_p"/>
+    <param name="planner_shadow_backend" value="none"/>
+    <param name="planner_expected_goal_generation" value="0"/>
+    <param name="planner_command_timeout" value="0.25"/>
+    <param name="planner_future_stamp_tolerance" value="0.05"/>
+    <param name="planner_command_frame" value="base_link"/>
+    <param name="planner_status_rate" value="30.0"/>
+    <param name="planner_rate" value="60.0"/>
+    <param name="planner_vy_epsilon" value="0.0001"/>
+    <remap from="follow/planner/active_command"
+           to="/scan_shadow_isolation/direct_p_command"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="follow_controller_node.py"
+        name="follow_controller_node" output="screen" required="true">
+    <param name="rate" value="60.0"/>
+    <param name="smooth_alpha" value="1.0"/>
+    <param name="max_vx" value="0.40"/>
+    <param name="max_wz" value="0.96"/>
+    <param name="max_accel_vx" value="20.0"/>
+    <param name="max_accel_wz" value="20.0"/>
+    <param name="command_timeout" value="0.25"/>
+    <param name="armed_on_start" value="false"/>
+    <remap from="cmd_vel" to="/follow/test_cmd_vel"/>
+  </node>
+
+  <test test-name="scan_shadow_isolation"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_shadow_isolation_test.py" time-limit="35"/>
+</launch>

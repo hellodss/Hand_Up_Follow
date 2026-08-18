@@ -1,0 +1,187 @@
+<launch>
+  <!-- Reusable Stage-3B visualization demo. Run it only on a dedicated ROS
+       master: SCAN requires the literal odom planning frame and publishes TF. -->
+  <arg name="core_config"
+       default="$(find hand_up_follow)/config/visual_range.yaml"/>
+  <arg name="scan_shadow_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_shadow.yaml"/>
+  <arg name="scan_runtime_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_runtime.yaml"/>
+
+  <arg name="demo_prefix" default="/follow/scan/demo"/>
+  <arg name="odom_topic" default="$(arg demo_prefix)/odom"/>
+  <arg name="sensor_pose_topic"
+       default="$(arg demo_prefix)/sensor_pose"/>
+  <arg name="cloud_topic" default="$(arg demo_prefix)/cloud"/>
+  <arg name="depth_topic" default="$(arg demo_prefix)/depth"/>
+  <arg name="target_observation_topic"
+       default="$(arg demo_prefix)/target_observation"/>
+  <arg name="visual_target_topic"
+       default="$(arg demo_prefix)/visual_target"/>
+  <arg name="selected_target_topic"
+       default="$(arg demo_prefix)/selected_target"/>
+  <arg name="planner_goal_topic"
+       default="$(arg demo_prefix)/planner_goal"/>
+  <arg name="scan_goal_topic" default="$(arg demo_prefix)/native_goal"/>
+  <arg name="scan_goal_active_topic"
+       default="$(arg demo_prefix)/goal_active"/>
+  <arg name="scan_bspline_topic" default="$(arg demo_prefix)/bspline"/>
+  <arg name="scan_data_disp_topic"
+       default="/follow/scan/planning/data_display"/>
+  <arg name="scan_execution_frozen_topic"
+       default="$(arg demo_prefix)/execution_frozen"/>
+  <arg name="scan_shadow_trajectory_topic"
+       default="$(arg demo_prefix)/trajectory"/>
+  <arg name="scan_shadow_command_topic"
+       default="$(arg demo_prefix)/shadow_command"/>
+  <arg name="scan_status_topic" default="$(arg demo_prefix)/status"/>
+  <arg name="scan_diagnostics_topic"
+       default="$(arg demo_prefix)/shadow_diagnostics"/>
+  <arg name="scan_goal_bridge_diagnostics_topic"
+       default="$(arg demo_prefix)/goal_bridge_diagnostics"/>
+  <arg name="scan_runtime_diagnostics_topic"
+       default="$(arg demo_prefix)/runtime_diagnostics"/>
+  <arg name="scan_occupancy_topic"
+       default="$(arg demo_prefix)/occupancy_inflate"/>
+
+  <arg name="input_publish_rate" default="20.0"/>
+  <arg name="constant_range" default="3.0"/>
+  <arg name="target_bearing" default="0.0"/>
+  <arg name="obstacle_center_x" default="1.0"/>
+  <!-- REP-103: +y is left. The inflated point cluster overlaps the straight
+       target corridor while leaving space for a right-side detour. -->
+  <arg name="obstacle_center_y" default="0.20"/>
+
+  <!-- This deterministic demo uses wall/ROS time from the host. A dedicated
+       master must not inherit a frozen simulated clock. -->
+  <param name="/use_sim_time" value="false" type="bool"/>
+
+  <node pkg="hand_up_follow_scan_adapter"
+        type="scan_shadow_demo_inputs_node.py"
+        name="scan_shadow_demo_inputs_node" output="screen" required="true">
+    <param name="publish_rate" value="$(arg input_publish_rate)"
+           type="double"/>
+    <param name="planning_frame" value="odom"/>
+    <param name="base_frame" value="base_link"/>
+    <param name="sensor_frame" value="lidar"/>
+    <param name="camera_frame" value="usb_cam"/>
+    <param name="odom_topic" value="$(arg odom_topic)"/>
+    <param name="sensor_pose_topic" value="$(arg sensor_pose_topic)"/>
+    <param name="cloud_topic" value="$(arg cloud_topic)"/>
+    <param name="target_observation_topic"
+           value="$(arg target_observation_topic)"/>
+    <param name="target_bearing" value="$(arg target_bearing)"
+           type="double"/>
+    <param name="obstacle_center_x" value="$(arg obstacle_center_x)"
+           type="double"/>
+    <param name="obstacle_center_y" value="$(arg obstacle_center_y)"
+           type="double"/>
+  </node>
+
+  <!-- Sole /follow/range publisher in this demo. It remains the existing core
+       test adapter, explicitly pinned to a 3 m constant by default. -->
+  <node pkg="hand_up_follow" type="range_sensor_node.py"
+        name="scan_shadow_demo_range_sensor_node"
+        output="screen" required="true">
+    <rosparam command="load" file="$(arg core_config)"/>
+    <param name="range_source" value="constant"/>
+    <param name="constant_range" value="$(arg constant_range)"
+           type="double"/>
+    <param name="base_frame" value="base_link"/>
+    <remap from="follow/range" to="/follow/range"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="target_localization_node.py"
+        name="scan_shadow_demo_target_localization_node"
+        output="screen" required="true">
+    <rosparam command="load" file="$(arg core_config)"/>
+    <param name="output_topic" value="$(arg visual_target_topic)"/>
+    <param name="visual_target_frame"
+           value="scan_shadow_demo_visual_target"/>
+    <remap from="follow/target_observation"
+           to="$(arg target_observation_topic)"/>
+    <remap from="follow/range" to="/follow/range"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="behavior_manager_node.py"
+        name="scan_shadow_demo_behavior_manager_node"
+        output="screen" required="true">
+    <rosparam command="load" file="$(arg core_config)"/>
+    <param name="selected_target_frame"
+           value="scan_shadow_demo_selected_target"/>
+    <remap from="follow/visual_target" to="$(arg visual_target_topic)"/>
+    <remap from="follow/owner_target"
+           to="$(arg demo_prefix)/unconnected_owner_target"/>
+    <remap from="follow/task_state"
+           to="$(arg demo_prefix)/unconnected_task_state"/>
+    <remap from="follow/task_target"
+           to="$(arg demo_prefix)/unconnected_task_target"/>
+    <remap from="follow/target_session"
+           to="$(arg demo_prefix)/unconnected_target_session"/>
+    <remap from="follow/selected_target"
+           to="$(arg selected_target_topic)"/>
+  </node>
+
+  <node pkg="hand_up_follow" type="tracking_goal_manager_node.py"
+        name="scan_shadow_demo_tracking_goal_manager_node"
+        output="screen" required="true">
+    <rosparam command="load" file="$(arg core_config)"/>
+    <!-- Standoff is intentionally not overridden: the core config currently
+         owns planner_goal_standoff_distance=1.2 m. -->
+    <remap from="follow/selected_target"
+           to="$(arg selected_target_topic)"/>
+    <remap from="odom" to="$(arg odom_topic)"/>
+    <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
+  </node>
+
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_shadow.launch">
+    <arg name="scan_shadow_enabled" value="true"/>
+    <arg name="config" value="$(arg scan_shadow_config)"/>
+    <arg name="planner_goal_topic" value="$(arg planner_goal_topic)"/>
+    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="sensor_pose_topic" value="$(arg sensor_pose_topic)"/>
+    <arg name="sensor_frame" value="lidar"/>
+    <arg name="sensor_pose_child_frame" value="lidar"/>
+    <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="depth_topic" value="$(arg depth_topic)"/>
+    <arg name="scan_goal_topic" value="$(arg scan_goal_topic)"/>
+    <arg name="scan_goal_active_topic" value="$(arg scan_goal_active_topic)"/>
+    <arg name="scan_goal_bridge_diagnostics_topic"
+         value="$(arg scan_goal_bridge_diagnostics_topic)"/>
+    <arg name="scan_shadow_command_topic"
+         value="$(arg scan_shadow_command_topic)"/>
+    <arg name="scan_status_topic" value="$(arg scan_status_topic)"/>
+    <arg name="scan_diagnostics_topic"
+         value="$(arg scan_diagnostics_topic)"/>
+    <arg name="scan_bspline_topic" value="$(arg scan_bspline_topic)"/>
+    <arg name="scan_data_disp_topic" value="$(arg scan_data_disp_topic)"/>
+    <arg name="scan_execution_frozen_topic"
+         value="$(arg scan_execution_frozen_topic)"/>
+    <arg name="scan_occupancy_topic" value="$(arg scan_occupancy_topic)"/>
+    <arg name="scan_shadow_trajectory_topic"
+         value="$(arg scan_shadow_trajectory_topic)"/>
+    <arg name="scan_runtime_diagnostics_topic"
+         value="$(arg scan_runtime_diagnostics_topic)"/>
+    <arg name="observe_occupancy" value="false"/>
+  </include>
+
+  <include file="$(find hand_up_follow_scan_adapter)/launch/scan_runtime.launch">
+    <arg name="config" value="$(arg scan_runtime_config)"/>
+    <arg name="odom_topic" value="$(arg odom_topic)"/>
+    <arg name="sensor_type" value="lidar"/>
+    <arg name="sensor_pose_topic" value="$(arg sensor_pose_topic)"/>
+    <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+    <arg name="depth_topic" value="$(arg depth_topic)"/>
+    <arg name="scan_goal_topic" value="$(arg scan_goal_topic)"/>
+    <arg name="scan_bspline_topic" value="$(arg scan_bspline_topic)"/>
+    <arg name="scan_execution_frozen_topic"
+         value="$(arg scan_execution_frozen_topic)"/>
+    <arg name="max_vel" value="0.25"/>
+    <arg name="max_acc" value="0.35"/>
+    <arg name="planning_horizon" value="2.0"/>
+  </include>
+
+  <!-- There is deliberately no planner_router_node, follow_controller_node,
+       action executor, /cmd_vel remap, or arming service in this launch. The
+       native SCAN controller remains hard-remapped to /follow/scan/raw_cmd_vel. -->
+</launch>

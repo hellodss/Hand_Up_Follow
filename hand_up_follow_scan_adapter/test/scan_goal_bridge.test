@@ -1,0 +1,25 @@
+<launch>
+  <node pkg="hand_up_follow_scan_adapter" type="scan_goal_bridge_node.py"
+        name="scan_goal_bridge_node" output="screen" required="true">
+    <param name="planning_frame" value="odom"/>
+    <param name="goal_timeout" value="0.30"/>
+    <param name="future_stamp_tolerance" value="0.05"/>
+    <param name="publish_rate" value="60.0"/>
+    <param name="min_publish_interval" value="0.12"/>
+    <param name="goal_position_threshold" value="0.25"/>
+    <param name="goal_yaw_threshold" value="0.35"/>
+    <param name="max_republish_interval" value="5.0"/>
+    <param name="max_revoke_latency" value="0.25"/>
+    <remap from="follow/planner/goal"
+           to="/scan_goal_bridge_test/planner_goal"/>
+    <remap from="follow/scan/native/goal"
+           to="/scan_goal_bridge_test/native_goal"/>
+    <remap from="follow/scan/goal_active"
+           to="/scan_goal_bridge_test/active"/>
+    <remap from="follow/scan/goal_bridge/diagnostics"
+           to="/scan_goal_bridge_test/diagnostics"/>
+  </node>
+
+  <test test-name="scan_goal_bridge" pkg="hand_up_follow_scan_adapter"
+        type="scan_goal_bridge_test.py" time-limit="45"/>
+</launch>

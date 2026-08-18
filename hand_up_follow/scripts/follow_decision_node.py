@@ -20,9 +20,8 @@ class FollowDecision:
         self.base_frame = str(rospy.get_param("~base_frame", "base_link")).strip()
         self.command_frame = str(rospy.get_param(
             "~planner_command_frame", self.base_frame)).strip()
-        # Stage one has no planner-goal authority topic yet. Both direct_p and
-        # the router therefore use the fixed bootstrap generation zero.
-        self.goal_generation = 0
+        # direct_p intentionally remains on the all-zero bootstrap authority
+        # contract; dynamic PlannerGoal authority is reserved for adapters.
         if not self.base_frame:
             raise rospy.ROSInitException("base_frame must not be empty")
         if self.command_frame != self.base_frame:
@@ -57,6 +56,18 @@ class FollowDecision:
         self.timer = rospy.Timer(rospy.Duration(1.0 / self.rate_hz), self.on_timer)
         rospy.on_shutdown(self.stop)
 
+    @staticmethod
+    def set_bootstrap_authority(command):
+        """Populate the explicit all-zero direct_p compatibility contract."""
+        command.goal_generation = 0
+        command.authority_mode = PlannerCommand.AUTHORITY_BOOTSTRAP
+        command.manager_epoch = 0
+        command.goal_revision = 0
+        command.bound_goal_sequence = 0
+        command.backend_epoch = 0
+        command.command_sequence = 0
+        command.trajectory_sequence = 0
+
     def on_target(self, message):
         with self.lock:
             if self.shutdown_requested:
@@ -80,7 +91,7 @@ class FollowDecision:
         command.header.stamp = now_ros
         command.header.frame_id = self.command_frame
         command.backend = self.backend
-        command.goal_generation = self.goal_generation
+        self.set_bootstrap_authority(command)
         if selected is None:
             command.detail = "no_selected_target"
             self.publish_command(command)
@@ -157,7 +168,7 @@ class FollowDecision:
         command.header.stamp = rospy.Time.now()
         command.header.frame_id = self.command_frame
         command.backend = self.backend
-        command.goal_generation = self.goal_generation
+        self.set_bootstrap_authority(command)
         command.detail = "shutdown"
         with self.lock:
             try:

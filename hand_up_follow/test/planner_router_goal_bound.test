@@ -1,0 +1,35 @@
+<launch>
+  <!-- Isolated goal-bound router contract; no controller or cmd_vel exists. -->
+  <node pkg="hand_up_follow" type="planner_router_node.py"
+        name="planner_router_goal_bound_node" output="screen" required="true">
+    <param name="planner_backend" value="scan_planner"/>
+    <param name="planner_shadow_backend" value="none"/>
+    <param name="planner_authority_mode" value="goal_bound"/>
+    <param name="planner_expected_goal_generation" value="0"/>
+    <param name="planner_command_timeout" value="0.20"/>
+    <param name="planner_goal_timeout" value="0.20"/>
+    <param name="planner_future_stamp_tolerance" value="0.05"/>
+    <param name="planner_goal_future_stamp_tolerance" value="0.05"/>
+    <param name="planner_goal_frame" value="odom"/>
+    <param name="planner_command_frame" value="base_link"/>
+    <param name="planner_allow_vy" value="true"/>
+    <param name="planner_max_vx" value="0.40"/>
+    <param name="planner_max_vy" value="0.20"/>
+    <param name="planner_max_wz" value="0.96"/>
+    <param name="planner_vy_epsilon" value="0.0001"/>
+    <param name="planner_max_revoke_latency" value="0.05"/>
+    <param name="planner_status_rate" value="100.0"/>
+    <param name="planner_rate" value="100.0"/>
+    <remap from="follow/planner/goal"
+           to="/planner_router_goal_bound/goal"/>
+    <remap from="follow/planner/active_command"
+           to="/planner_router_goal_bound/command"/>
+    <remap from="follow/command"
+           to="/planner_router_goal_bound/output"/>
+    <remap from="follow/planner/status"
+           to="/planner_router_goal_bound/status"/>
+  </node>
+
+  <test test-name="planner_router_goal_bound" pkg="hand_up_follow"
+        type="planner_router_goal_bound_test.py" time-limit="45"/>
+</launch>

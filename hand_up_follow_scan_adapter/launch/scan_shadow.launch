@@ -1,0 +1,100 @@
+<launch>
+  <!-- This launch never starts SCAN-Planner itself. It remains usable when the
+       optional external planner workspace is not installed. -->
+  <arg name="scan_shadow_enabled" default="false"/>
+  <arg name="config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_shadow.yaml"/>
+
+  <arg name="planner_goal_topic" default="/follow/planner/goal"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="sensor_pose_topic" default="/follow/scan/sensor_pose"/>
+  <arg name="sensor_frame" default="lidar"/>
+  <arg name="sensor_pose_child_frame" default="$(arg sensor_frame)"/>
+  <arg name="sensor_pose_sensor_max_skew" default="0.10"/>
+  <arg name="cloud_topic" default="/follow/scan/cloud"/>
+  <arg name="depth_topic" default="/follow/scan/depth"/>
+  <arg name="scan_goal_topic" default="/follow/scan/goal"/>
+  <arg name="scan_goal_active_topic" default="/follow/scan/goal_active"/>
+  <arg name="scan_goal_bridge_diagnostics_topic"
+       default="/follow/scan/goal_bridge/diagnostics"/>
+  <arg name="scan_shadow_command_topic"
+       default="/follow/planner/scan_planner/shadow_command"/>
+  <arg name="scan_status_topic"
+       default="/follow/planner/scan_planner/status"/>
+  <arg name="scan_diagnostics_topic" default="/follow/scan/diagnostics"/>
+  <arg name="scan_bspline_topic"
+       default="/follow/scan/planning/bspline"/>
+  <arg name="scan_data_disp_topic"
+       default="/follow/scan/planning/data_display"/>
+  <arg name="scan_execution_frozen_topic"
+       default="/follow/scan/planning/execution_frozen"/>
+  <arg name="scan_occupancy_topic"
+       default="/follow/scan/grid_map/occupancy_inflate"/>
+  <arg name="scan_shadow_trajectory_topic"
+       default="/follow/scan/shadow/trajectory"/>
+  <arg name="scan_runtime_diagnostics_topic"
+       default="/follow/scan/shadow/runtime_diagnostics"/>
+  <!-- Opt-in only: the pinned publisher performs a full inflated-grid scan
+       whenever this topic has a subscriber. -->
+  <arg name="observe_occupancy" default="false"/>
+
+  <group if="$(arg scan_shadow_enabled)">
+    <node pkg="hand_up_follow_scan_adapter" type="scan_goal_bridge_node.py"
+          name="scan_goal_bridge_node" output="screen">
+      <rosparam command="load" file="$(arg config)"/>
+      <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
+      <remap from="follow/scan/native/goal" to="$(arg scan_goal_topic)"/>
+      <remap from="follow/scan/goal_active" to="$(arg scan_goal_active_topic)"/>
+      <remap from="follow/scan/goal_bridge/diagnostics"
+             to="$(arg scan_goal_bridge_diagnostics_topic)"/>
+    </node>
+
+    <node pkg="hand_up_follow_scan_adapter" type="scan_shadow_monitor_node.py"
+          name="scan_shadow_monitor_node" output="screen">
+      <rosparam command="load" file="$(arg config)"/>
+      <param name="sensor_frame" value="$(arg sensor_frame)"/>
+      <param name="sensor_pose_child_frame"
+             value="$(arg sensor_pose_child_frame)"/>
+      <param name="sensor_pose_sensor_max_skew"
+             value="$(arg sensor_pose_sensor_max_skew)"/>
+      <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
+      <remap from="odom" to="$(arg odom_topic)"/>
+      <remap from="sensor/pose" to="$(arg sensor_pose_topic)"/>
+      <remap from="sensor/cloud" to="$(arg cloud_topic)"/>
+      <remap from="sensor/depth" to="$(arg depth_topic)"/>
+      <remap from="follow/scan/raw_cmd_vel"
+             to="/follow/scan/raw_cmd_vel"/>
+      <remap from="follow/planner/scan_planner/shadow_command"
+             to="$(arg scan_shadow_command_topic)"/>
+      <remap from="follow/planner/scan_planner/status"
+             to="$(arg scan_status_topic)"/>
+      <remap from="follow/scan/diagnostics"
+             to="$(arg scan_diagnostics_topic)"/>
+    </node>
+
+    <node pkg="hand_up_follow_scan_adapter"
+          type="scan_trajectory_observer_node.py"
+          name="scan_trajectory_observer_node" output="screen">
+      <rosparam command="load" file="$(arg config)"/>
+      <param name="observe_occupancy"
+             value="$(arg observe_occupancy)" type="bool"/>
+      <remap from="odom" to="$(arg odom_topic)"/>
+      <remap from="follow/scan/planning/bspline"
+             to="$(arg scan_bspline_topic)"/>
+      <remap from="follow/scan/planning/data_display"
+             to="$(arg scan_data_disp_topic)"/>
+      <remap from="follow/scan/planning/execution_frozen"
+             to="$(arg scan_execution_frozen_topic)"/>
+      <remap from="follow/scan/grid_map/occupancy_inflate"
+             to="$(arg scan_occupancy_topic)"/>
+      <!-- Native data remain observation-only and fixed away from /cmd_vel
+           and /follow/test_cmd_vel. -->
+      <remap from="follow/scan/raw_cmd_vel"
+             to="/follow/scan/raw_cmd_vel"/>
+      <remap from="follow/scan/shadow/trajectory"
+             to="$(arg scan_shadow_trajectory_topic)"/>
+      <remap from="follow/scan/shadow/runtime_diagnostics"
+             to="$(arg scan_runtime_diagnostics_topic)"/>
+    </node>
+  </group>
+</launch>

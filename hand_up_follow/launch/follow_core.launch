@@ -4,7 +4,25 @@
   <arg name="planner_command_topic" default="/follow/planner/direct_p/command"/>
   <arg name="planner_backend" default="direct_p"/>
   <arg name="planner_shadow_backend" default="none"/>
+  <arg name="planner_authority_mode" default="bootstrap"/>
+  <arg name="planner_allow_vy" default="false"/>
+  <arg name="planner_max_vx" default="0.40"/>
+  <arg name="planner_max_vy" default="0.20"/>
+  <arg name="planner_max_wz" default="0.96"/>
+  <arg name="planner_command_timeout" default="0.5"/>
+  <arg name="planner_goal_timeout" default="0.5"/>
+  <arg name="planner_goal_rate" default="10.0"/>
+  <arg name="use_tracking_goal_manager" default="false"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="planner_goal_topic" default="/follow/planner/goal"/>
   <arg name="cmd_vel_topic" default="/cmd_vel"/>
+  <arg name="controller_max_vx" default="0.4"/>
+  <arg name="controller_max_vy" default="0.0"/>
+  <arg name="controller_max_wz" default="0.96"/>
+  <arg name="controller_max_accel_vx" default="0.8"/>
+  <arg name="controller_max_accel_vy" default="0.8"/>
+  <arg name="controller_max_accel_wz" default="2.0"/>
+  <arg name="controller_command_timeout" default="0.5"/>
   <arg name="use_task_manager" default="false"/>
   <arg name="use_action_executor" default="false"/>
   <arg name="action_backend" default="dry_run"/>
@@ -25,6 +43,21 @@
     <rosparam command="load" file="$(arg config)"/>
   </node>
 
+  <!-- Optional moving-goal producer. In bootstrap direct_p mode the router
+       ignores this topic; goal-bound backends consume the same remapped
+       authority stream and must match it on every PlannerCommand. -->
+  <node if="$(arg use_tracking_goal_manager)"
+        pkg="hand_up_follow" type="tracking_goal_manager_node.py"
+        name="tracking_goal_manager_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="planner_goal_timeout"
+           value="$(arg planner_goal_timeout)" type="double"/>
+    <param name="planner_goal_rate"
+           value="$(arg planner_goal_rate)" type="double"/>
+    <remap from="odom" to="$(arg odom_topic)"/>
+    <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
+  </node>
+
   <node if="$(eval arg('planner_backend') == 'direct_p')"
         pkg="hand_up_follow" type="follow_decision_node.py"
         name="follow_decision_node" output="screen">
@@ -37,12 +70,35 @@
     <rosparam command="load" file="$(arg config)"/>
     <param name="planner_backend" value="$(arg planner_backend)"/>
     <param name="planner_shadow_backend" value="$(arg planner_shadow_backend)"/>
+    <param name="planner_authority_mode"
+           value="$(arg planner_authority_mode)" type="str"/>
+    <param name="planner_allow_vy"
+           value="$(arg planner_allow_vy)" type="bool"/>
+    <param name="planner_max_vx" value="$(arg planner_max_vx)" type="double"/>
+    <param name="planner_max_vy" value="$(arg planner_max_vy)" type="double"/>
+    <param name="planner_max_wz" value="$(arg planner_max_wz)" type="double"/>
+    <param name="planner_command_timeout"
+           value="$(arg planner_command_timeout)" type="double"/>
+    <param name="planner_goal_timeout"
+           value="$(arg planner_goal_timeout)" type="double"/>
     <remap from="follow/planner/active_command" to="$(arg planner_command_topic)"/>
+    <remap from="follow/planner/goal" to="$(arg planner_goal_topic)"/>
     <remap from="follow/command" to="$(arg command_topic)"/>
   </node>
 
   <node pkg="hand_up_follow" type="follow_controller_node.py" name="follow_controller_node" output="screen">
     <rosparam command="load" file="$(arg config)"/>
+    <param name="max_vx" value="$(arg controller_max_vx)" type="double"/>
+    <param name="max_vy" value="$(arg controller_max_vy)" type="double"/>
+    <param name="max_wz" value="$(arg controller_max_wz)" type="double"/>
+    <param name="max_accel_vx"
+           value="$(arg controller_max_accel_vx)" type="double"/>
+    <param name="max_accel_vy"
+           value="$(arg controller_max_accel_vy)" type="double"/>
+    <param name="max_accel_wz"
+           value="$(arg controller_max_accel_wz)" type="double"/>
+    <param name="command_timeout"
+           value="$(arg controller_command_timeout)" type="double"/>
     <remap from="follow/command" to="$(arg command_topic)"/>
     <remap from="cmd_vel" to="$(arg cmd_vel_topic)"/>
   </node>

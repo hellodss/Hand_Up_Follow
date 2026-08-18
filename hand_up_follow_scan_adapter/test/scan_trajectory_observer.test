@@ -1,0 +1,46 @@
+<launch>
+  <!-- No scan_planner package is required.  The test publishes the pinned
+       wire datatype through a small synthetic genpy fixture. -->
+  <node pkg="hand_up_follow_scan_adapter"
+        type="scan_trajectory_observer_node.py"
+        name="scan_trajectory_observer_node" output="screen" required="true">
+    <param name="planning_frame" value="odom"/>
+    <param name="base_frame" value="base_link"/>
+    <param name="trajectory_update_timeout" value="0.20"/>
+    <param name="trajectory_expiry_grace" value="0.05"/>
+    <param name="odom_timeout" value="0.15"/>
+    <param name="occupancy_timeout" value="0.20"/>
+    <param name="raw_command_timeout" value="0.12"/>
+    <param name="fsm_timeout" value="0.12"/>
+    <param name="execution_frozen_timeout" value="0.12"/>
+    <param name="future_stamp_tolerance" value="0.05"/>
+    <param name="trajectory_sample_interval" value="0.05"/>
+    <param name="max_trajectory_duration" value="3.0"/>
+    <param name="max_trajectory_coordinate_abs" value="100.0"/>
+    <param name="max_raw_linear_speed" value="2.0"/>
+    <param name="max_raw_angular_speed" value="2.0"/>
+    <param name="max_serialized_bytes" value="65536"/>
+    <param name="max_control_points" value="128"/>
+    <param name="max_path_samples" value="128"/>
+    <param name="publish_rate" value="50.0"/>
+    <param name="observe_occupancy" value="false"/>
+
+    <remap from="follow/scan/planning/bspline"
+           to="/scan_trajectory_observer_test/bspline"/>
+    <remap from="follow/scan/planning/data_display"
+           to="/scan_trajectory_observer_test/data_display"/>
+    <remap from="odom" to="/scan_trajectory_observer_test/odom"/>
+    <remap from="follow/scan/raw_cmd_vel"
+           to="/scan_trajectory_observer_test/raw_cmd_vel"/>
+    <remap from="follow/scan/planning/execution_frozen"
+           to="/scan_trajectory_observer_test/execution_frozen"/>
+    <remap from="follow/scan/shadow/trajectory"
+           to="/scan_trajectory_observer_test/path"/>
+    <remap from="follow/scan/shadow/runtime_diagnostics"
+           to="/scan_trajectory_observer_test/diagnostics"/>
+  </node>
+
+  <test test-name="scan_trajectory_observer"
+        pkg="hand_up_follow_scan_adapter"
+        type="scan_trajectory_observer_test.py" time-limit="55"/>
+</launch>

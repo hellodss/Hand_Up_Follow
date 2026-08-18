@@ -2,8 +2,10 @@
   <node pkg="hand_up_follow" type="follow_controller_node.py" name="follow_controller_node" output="screen">
     <param name="rate" value="200.0"/>
     <param name="smooth_alpha" value="1.0"/>
-    <param name="max_accel_vx" value="100.0"/>
-    <param name="max_accel_wz" value="100.0"/>
+    <param name="max_vy" value="0.4"/>
+    <param name="max_accel_vx" value="20.0"/>
+    <param name="max_accel_vy" value="20.0"/>
+    <param name="max_accel_wz" value="40.0"/>
     <param name="command_timeout" value="0.5"/>
     <param name="armed_on_start" value="false"/>
   </node>
