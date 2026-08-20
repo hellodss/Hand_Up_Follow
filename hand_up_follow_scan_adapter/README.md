@@ -29,7 +29,49 @@ The upstream `run.launch` must not be used for this integration because it
 also starts simulator, robot-description and gait nodes and exposes an
 unisolated `cmd_vel`.
 
-## External dependency
+## Unified Catkin workspace (recommended deployment)
+
+The preferred deployment is now one Catkin workspace containing two separate
+Git work trees:
+
+```text
+follow_unified_ws/src/
+  Hand_Up_Follow/   # core, adapter, bringup, YOLO packages
+  SCAN-Planner/     # exact ROS1 pin plus the audited authority patch
+```
+
+SCAN remains five packages rather than being flattened into this adapter.
+`tools/scan_unified_workspace.py` imports the exact SCAN pin, applies the same
+audited six-file patch, installs a tool-owned `src/simulator/CATKIN_IGNORE`,
+and builds a fixed whitelist of the six repository packages plus the five
+planner packages. It rejects extra source entries, duplicate layouts, dirty
+repositories, stale message ABI, unverified binaries, and any workspace whose
+basename is not exactly `follow_unified_ws`.
+
+```bash
+source /opt/ros/noetic/setup.bash
+cd /home/sfnj/follow_unified_ws/src/Hand_Up_Follow/hand_up_follow_scan_adapter
+python3 tools/scan_unified_workspace.py static-check
+python3 tools/scan_unified_workspace.py prepare-scan \
+  --workspace /home/sfnj/follow_unified_ws
+python3 tools/scan_unified_workspace.py build \
+  --workspace /home/sfnj/follow_unified_ws
+python3 tools/scan_unified_workspace.py runtime-check \
+  --workspace /home/sfnj/follow_unified_ws
+```
+
+The launch-only `hand_up_follow_scan_bringup` package provides default-off
+complete compositions. `visual_range_scan_shadow_full.launch` selects the
+legacy/shadow mode and keeps native Twist on `/follow/scan/raw_cmd_vel`.
+`visual_range_scan_candidate_full.launch` selects patched planner-only mode,
+never starts the native controller, and keeps the core output literal on
+`/follow/test_cmd_vel`. Never enable both together.
+
+The older `follow_ws` + `scan_ws` and `follow_ws` + `scan_candidate_ws`
+procedures below remain supported as immutable regression and rollback paths.
+The unified helper never edits or deletes them.
+
+## Legacy independent overlays
 
 The fail-fast overlay helpers and full Jetson procedure are documented in
 [`docs/scan_overlay.md`](docs/scan_overlay.md). The clean Stage-3B workspace is

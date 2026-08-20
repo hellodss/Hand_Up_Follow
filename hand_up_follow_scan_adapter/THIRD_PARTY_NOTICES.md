@@ -11,9 +11,15 @@ against that exact SCAN-Planner revision. The patch contains and modifies
 Apache-2.0-licensed upstream source and is distributed under Apache License
 2.0, not under the adapter's MIT license. Its audited SHA-256 is
 `6c4dd6288e6ca68c9fd488adafd7684627c473819b14dab4c907fc5bfb4e074f`.
-Applying it creates a modified SCAN-Planner work tree only in the separate
-operator-created `scan_candidate_ws`; the resulting work tree remains subject
-to the upstream Apache-2.0 license and notices.
+In the legacy overlay layout, applying it creates a modified SCAN-Planner work
+tree in the separate operator-created `scan_candidate_ws`; the resulting work
+tree remains subject to the upstream Apache-2.0 license and notices.
+
+The recommended unified deployment may instead apply the same byte-identical
+patch to a separate `SCAN-Planner` Git checkout under
+`follow_unified_ws/src`. The source is still not copied or relicensed as part
+of this repository; the unified workspace helper also adds only a non-code
+`CATKIN_IGNORE` marker to exclude upstream simulator packages.
 
 SCAN-Planner's repository-level license is Apache License 2.0. A complete copy
 is bundled at `LICENSES/Apache-2.0.txt`. Consult the upstream repository for

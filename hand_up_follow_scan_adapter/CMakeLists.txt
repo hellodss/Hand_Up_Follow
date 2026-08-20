@@ -48,6 +48,7 @@ catkin_install_python(PROGRAMS
   test/scan_overlay_smoke_test.py
   tools/scan_candidate_overlay.py
   tools/scan_overlay.py
+  tools/scan_unified_workspace.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

@@ -1,0 +1,44 @@
+<launch>
+  <!-- Default-off complete Stage-3B composition for the unified workspace. -->
+  <arg name="enabled" default="false"/>
+  <arg name="config" default="$(find hand_up_follow)/config/visual_range.yaml"/>
+  <arg name="scan_runtime_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_runtime.yaml"/>
+  <arg name="scan_shadow_config"
+       default="$(find hand_up_follow_scan_adapter)/config/scan_shadow.yaml"/>
+  <arg name="odom_topic" default="/odom"/>
+  <arg name="sensor_type" default="lidar"/>
+  <arg name="sensor_pose_topic" default="/follow/scan/sensor_pose"/>
+  <arg name="cloud_topic" default="/follow/scan/cloud"/>
+  <arg name="depth_topic" default="/follow/scan/depth"/>
+  <arg name="video_device" default="/dev/video0"/>
+  <arg name="model"
+       default="$(find hand_up_follow)/models/pose/yolov8n-pose.engine"/>
+  <arg name="device" default="cuda:0"/>
+  <arg name="use_debug" default="false"/>
+
+  <group if="$(arg enabled)">
+    <include file="$(find hand_up_follow_scan_adapter)/launch/scan_runtime.launch">
+      <arg name="config" value="$(arg scan_runtime_config)"/>
+      <arg name="odom_topic" value="$(arg odom_topic)"/>
+      <arg name="sensor_type" value="$(arg sensor_type)"/>
+      <arg name="sensor_pose_topic" value="$(arg sensor_pose_topic)"/>
+      <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+      <arg name="depth_topic" value="$(arg depth_topic)"/>
+    </include>
+
+    <include file="$(find hand_up_follow_scan_adapter)/launch/visual_range_scan_shadow.launch">
+      <arg name="scan_shadow_enabled" value="true"/>
+      <arg name="config" value="$(arg config)"/>
+      <arg name="scan_config" value="$(arg scan_shadow_config)"/>
+      <arg name="odom_topic" value="$(arg odom_topic)"/>
+      <arg name="sensor_pose_topic" value="$(arg sensor_pose_topic)"/>
+      <arg name="cloud_topic" value="$(arg cloud_topic)"/>
+      <arg name="depth_topic" value="$(arg depth_topic)"/>
+      <arg name="video_device" value="$(arg video_device)"/>
+      <arg name="model" value="$(arg model)"/>
+      <arg name="device" value="$(arg device)"/>
+      <arg name="use_debug" value="$(arg use_debug)"/>
+    </include>
+  </group>
+</launch>

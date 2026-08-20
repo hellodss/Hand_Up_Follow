@@ -28,6 +28,12 @@ CANDIDATE_SPEC = importlib.util.spec_from_file_location(
     str(PACKAGE_ROOT / "tools" / "scan_candidate_overlay.py"))
 SCAN_CANDIDATE_OVERLAY = importlib.util.module_from_spec(CANDIDATE_SPEC)
 CANDIDATE_SPEC.loader.exec_module(SCAN_CANDIDATE_OVERLAY)
+sys.modules.setdefault("scan_candidate_overlay", SCAN_CANDIDATE_OVERLAY)
+UNIFIED_SPEC = importlib.util.spec_from_file_location(
+    "scan_unified_workspace_contract_module",
+    str(PACKAGE_ROOT / "tools" / "scan_unified_workspace.py"))
+SCAN_UNIFIED_WORKSPACE = importlib.util.module_from_spec(UNIFIED_SPEC)
+UNIFIED_SPEC.loader.exec_module(SCAN_UNIFIED_WORKSPACE)
 
 
 class ScanOverlayContractTest(unittest.TestCase):
@@ -549,6 +555,72 @@ class ScanOverlayContractTest(unittest.TestCase):
                     SCAN_CANDIDATE_OVERLAY.validate_patched_repository,
                     repository)
                 run_mock.assert_not_called()
+
+    def test_unified_workspace_path_is_dedicated_and_absolute(self):
+        with self.assertRaisesRegex(SCAN_OVERLAY.CheckError, "absolute path"):
+            SCAN_UNIFIED_WORKSPACE.workspace_path(
+                "relative/follow_unified_ws", must_exist=False)
+        with self.assertRaisesRegex(
+                SCAN_OVERLAY.CheckError, "basename must be exactly"):
+            SCAN_UNIFIED_WORKSPACE.workspace_path(
+                "/tmp/follow_ws", must_exist=False)
+        self.assertEqual(
+            SCAN_UNIFIED_WORKSPACE.workspace_path(
+                "/tmp/follow_unified_ws", must_exist=False),
+            Path("/tmp/follow_unified_ws"))
+
+    def test_unified_bringup_is_default_off_and_isolated(self):
+        bringup = PACKAGE_ROOT.parent / "hand_up_follow_scan_bringup"
+        manifest = ET.parse(str(bringup / "package.xml")).getroot()
+        dependencies = {
+            (item.text or "").strip() for item in manifest
+            if item.tag.endswith("depend")}
+        self.assertTrue({
+            "hand_up_follow", "hand_up_follow_scan_adapter", "scan_planner",
+        }.issubset(dependencies))
+
+        shadow = ET.parse(str(
+            bringup / "launch" /
+            "visual_range_scan_shadow_full.launch")).getroot()
+        candidate_launch = ET.parse(str(
+            bringup / "launch" /
+            "visual_range_scan_candidate_full.launch")).getroot()
+        for root in (shadow, candidate_launch):
+            arguments = {
+                item.get("name"): item.get("default")
+                for item in root.findall("arg")}
+            self.assertEqual(arguments.get("enabled"), "false")
+            groups = root.findall("group")
+            self.assertEqual(len(groups), 1)
+            self.assertEqual(groups[0].get("if"), "$(arg enabled)")
+            self.assertFalse(root.findall("node"))
+
+        shadow_files = {
+            include.get("file") for include in shadow.findall(".//include")}
+        self.assertTrue(any(
+            item.endswith("/launch/scan_runtime.launch")
+            for item in shadow_files))
+        self.assertTrue(any(
+            item.endswith("/launch/visual_range_scan_shadow.launch")
+            for item in shadow_files))
+        candidate_files = {
+            include.get("file")
+            for include in candidate_launch.findall(".//include")}
+        self.assertTrue(any(
+            item.endswith("/launch/scan_candidate_runtime.launch")
+            for item in candidate_files))
+        self.assertTrue(any(
+            item.endswith("/launch/visual_range_scan_candidate.launch")
+            for item in candidate_files))
+
+    def test_unified_static_gate_is_read_only(self):
+        with mock.patch.object(SCAN_OVERLAY, "run") as run_mock, \
+                mock.patch.object(
+                    SCAN_UNIFIED_WORKSPACE.subprocess,
+                    "run") as process_mock:
+            SCAN_UNIFIED_WORKSPACE.static_check()
+            run_mock.assert_not_called()
+            process_mock.assert_not_called()
 
 
 if __name__ == "__main__":

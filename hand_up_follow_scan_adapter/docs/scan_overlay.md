@@ -15,6 +15,46 @@ packages:   plan_env, path_searching, bspline_opt, traj_utils, scan_planner
 `scan_planner` is the ROS package name even though its upstream source
 directory is `src/planner/plan_manage`.
 
+## Unified workspace
+
+New deployments should use one dedicated Catkin workspace while retaining two
+independent Git checkouts:
+
+```text
+/home/sfnj/follow_unified_ws/src/Hand_Up_Follow
+/home/sfnj/follow_unified_ws/src/SCAN-Planner
+```
+
+Run `tools/scan_unified_workspace.py` from the adapter checkout. The workspace
+basename must be exactly `follow_unified_ws`; `src` may contain only the two
+repositories and Catkin's canonical `CMakeLists.txt`. The Hand Up Follow tree
+must be clean and resolve to the official origin. SCAN must be the exact pin
+listed above with the byte-identical authority patch and one tool-owned
+`src/simulator/CATKIN_IGNORE`. That ignore file prevents the seven upstream
+simulator/description packages from entering Catkin discovery.
+
+```bash
+source /opt/ros/noetic/setup.bash
+python3 tools/scan_unified_workspace.py static-check
+python3 tools/scan_unified_workspace.py prepare-scan \
+  --workspace /home/sfnj/follow_unified_ws
+python3 tools/scan_unified_workspace.py build \
+  --workspace /home/sfnj/follow_unified_ws
+python3 tools/scan_unified_workspace.py runtime-check \
+  --workspace /home/sfnj/follow_unified_ws
+```
+
+The fixed whitelist contains `hand_up_follow`, the adapter, the launch-only
+bringup package, three YOLO packages, and SCAN's five planner packages. A
+successful build writes the same binary/message-ABI attestation used by the
+candidate overlay. `runtime-check` expands both complete, default-off bringup
+launches without starting nodes and proves that candidate mode omits the
+legacy controller.
+
+The previous two-overlay procedures remain below as regression/rollback
+instructions. Do not source a legacy overlay together with the unified
+workspace.
+
 ## Stage-3C patched candidate overlay
 
 Stage 3C does not modify, adopt, or rebuild the clean Stage-3B `scan_ws`. It

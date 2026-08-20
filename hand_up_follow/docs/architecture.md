@@ -40,6 +40,68 @@ Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉�
 > 这不代表任何真实底盘的物理运动或真实测距已经验收。当前 constant range 仍只用于链路测试；接入
 > 任意物理平台前还必须选择并标定测距传感器、完成对应底盘适配器/硬件 watchdog 和受控场地测试。
 
+## 统一 Catkin 工作空间
+
+推荐部署结构现已收敛为**一个 Catkin 工作空间、两个独立 Git checkout**。SCAN 不是复制进
+`hand_up_follow` 的单个包：上游规划核心仍保留 `plan_env -> path_searching -> bspline_opt ->
+traj_utils -> scan_planner` 五个 ROS 包，`hand_up_follow_scan_adapter` 继续负责协议与安全隔离，新的
+`hand_up_follow_scan_bringup` 只负责组合启动。
+
+```text
+/home/sfnj/follow_unified_ws/
+├── src/
+│   ├── Hand_Up_Follow/                 # 本仓库
+│   │   ├── hand_up_follow/
+│   │   ├── hand_up_follow_scan_adapter/
+│   │   ├── hand_up_follow_scan_bringup/
+│   │   └── yolo_ros/
+│   └── SCAN-Planner/                   # 独立 Git checkout，固定 revision + 审计 patch
+├── build/
+└── devel/
+```
+
+统一工作空间只允许一份 patched ROS1 SCAN。`authority_mode=false` 保留 3B legacy/shadow 行为，
+`authority_mode=true` 才进入 3C token-bound planner-only 行为；同一 source space 中不得再放第二份 clean
+SCAN，也不得使用本机 ROS2/Humble 版本。工具会给 `src/simulator` 放置受管的 `CATKIN_IGNORE`，并用固定
+白名单只编译本仓库六个包和 SCAN 五个规划包，不构建上游 simulator/robot-description 工具。
+
+在已经把本仓库 clean clone 到上述 `src/Hand_Up_Follow` 后执行：
+
+```bash
+source /opt/ros/noetic/setup.bash
+cd /home/sfnj/follow_unified_ws/src/Hand_Up_Follow/hand_up_follow_scan_adapter
+python3 tools/scan_unified_workspace.py static-check
+python3 tools/scan_unified_workspace.py prepare-scan \
+  --workspace /home/sfnj/follow_unified_ws
+python3 tools/scan_unified_workspace.py build \
+  --workspace /home/sfnj/follow_unified_ws
+python3 tools/scan_unified_workspace.py runtime-check \
+  --workspace /home/sfnj/follow_unified_ws
+```
+
+构建后只需 source 一层：
+
+```bash
+source /opt/ros/noetic/setup.bash
+source /home/sfnj/follow_unified_ws/devel/setup.bash
+```
+
+完整 3B 与 3C 分别由下面两个 default-off bringup 入口组合；一次只能启用其中一个：
+
+```bash
+# 3B：完整视觉链 + shadow adapter + legacy SCAN runtime
+roslaunch hand_up_follow_scan_bringup visual_range_scan_shadow_full.launch \
+  enabled:=true
+
+# 3C：完整视觉链 + authority bridge/tracker + patched planner-only runtime
+roslaunch hand_up_follow_scan_bringup visual_range_scan_candidate_full.launch \
+  enabled:=true
+```
+
+3B 的 raw Twist 仍固定隔离在 `/follow/scan/raw_cmd_vel`；3C 不启动上游 legacy controller，唯一核心
+Twist 仍固定在 `/follow/test_cmd_vel` 且默认 disarmed。历史 `/home/sfnj/follow_ws`、`scan_ws` 和
+`scan_candidate_ws` 保留为回归/回滚证据，不与统一工作空间混合 source，也不会被统一工具修改。
+
 ## 数据流
 
 系统只有一个长期运行架构，但启动时通过 `behavior_policy` 在 `visual_range` 与 `uwb_primary`
