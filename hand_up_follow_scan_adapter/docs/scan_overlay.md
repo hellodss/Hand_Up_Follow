@@ -158,7 +158,7 @@ Stage-3B sampled Path must remain explicitly non-authoritative.
 Registered synthetic candidate tests never source this optional overlay. On
 the Jetson, a clean current-tree rebuild and serial run passed all 20/20
 registered rostest entries. The exact `catkin_test_results` summary was
-56 tests, 0 errors, 0 failures, 0 skipped, and all 40 result XML files were
+59 tests, 0 errors, 0 failures, 0 skipped, and all 40 result XML files were
 parseable. The earlier 17-entry/41-test result remains the historical Stage-3B
 baseline, not the current Stage-3C total.
 

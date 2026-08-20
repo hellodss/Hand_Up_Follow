@@ -238,7 +238,7 @@ matrix covers cancel/apply barriers, exact replay, bound trajectory tracking,
 both cross-topic arrival orders, status dropout, router/controller isolation,
 graph single-publisher ownership, disarm/arm, and emergency stop. On the
 Jetson, a clean current-tree rebuild and serial run passed all 20/20 registered
-rostest entries: the exact `catkin_test_results` summary was 56 tests,
+rostest entries: the exact `catkin_test_results` summary was 59 tests,
 0 errors, 0 failures, 0 skipped, with all 40 result XML files parseable.
 
 The real patched-overlay candidate smoke remains explicit and unregistered

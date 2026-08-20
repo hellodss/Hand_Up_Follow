@@ -9,10 +9,10 @@
 Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉目标才能进入行为层。第二阶段在
 不改变默认行为的前提下增加可选 ReID proposal/reacquisition 协议和全局停车屏障。
 
-> 当前状态（2026-08-17）：**感知/会话链、ReID 协议与 OSNet 后端、planner backend 路由边界、
+> 当前状态（2026-08-20）：**感知/会话链、ReID 协议与 OSNet 后端、planner backend 路由边界、
 > 隔离的 odom-frame `PlannerGoal` 目标层、SCAN-Planner 3A/3B shadow，以及 3C token-bound
 > candidate 均已完成对应的隔离软件验收**。Jetson 已对当前源码完成 clean rebuild；20/20 个注册
-> rostest 入口串行全量通过（`catkin_test_results`：56 tests、0 errors、0 failures、0 skipped），
+> rostest 入口串行全量通过（`catkin_test_results`：59 tests、0 errors、0 failures、0 skipped），
 > 生成的 40 份测试 XML 均可解析。任务层同时修复了 TaskState/TaskTarget
 > 跨话题 revision 交接期间 HOLDING 被误判为离开保持区的问题；只有连续、同 revision 的新鲜 HOLD
 > 证据才会进入 ACTION。
@@ -101,6 +101,11 @@ roslaunch hand_up_follow_scan_bringup visual_range_scan_candidate_full.launch \
 3B 的 raw Twist 仍固定隔离在 `/follow/scan/raw_cmd_vel`；3C 不启动上游 legacy controller，唯一核心
 Twist 仍固定在 `/follow/test_cmd_vel` 且默认 disarmed。历史 `/home/sfnj/follow_ws`、`scan_ws` 和
 `scan_candidate_ws` 保留为回归/回滚证据，不与统一工作空间混合 source，也不会被统一工具修改。
+
+Jetson 已对提交 `951f621` 的统一布局完成一次 clean build：Catkin 仅遍历预期 11 个包，来源/ABI/链接、
+两套 default-off launch 展开和 20/20 注册入口均通过；精确汇总为 59 tests、0 errors、0 failures、
+0 skipped，40 份 XML 全部可解析。后续更新 `Hand_Up_Follow` checkout 后必须重新执行 `build`；只有成功
+clean rebuild 才会刷新 workspace 内记录的 follow revision，旧构建不能通过 `verify`。
 
 ## 数据流
 
@@ -406,7 +411,7 @@ controller 的关键 lease 固定为 `0.15 s`；adapter 的最长前置 lease �
 `visual_range_scan_candidate.launch` 默认整体关闭；显式开启时才启动完整核心与 candidate adapter，固定
 `planner_backend:=scan_planner`、`planner_authority_mode:=goal_bound`、横向速度低速限幅和 literal
 `/follow/test_cmd_vel`。它没有可把输出改成 `/cmd_vel` 的参数，controller 仍默认 disarmed。本轮
-Jetson clean current-tree 回归已通过 20/20 个注册入口和全部 56 个测试；synthetic 矩阵覆盖
+Jetson clean current-tree 回归已通过 20/20 个注册入口和全部 59 个测试；synthetic 矩阵覆盖
 cancel/apply barrier、token/trajectory 绑定、status dropout、graph 单发布者、急停和默认 direct_p
 兼容。显式 opt-in 且未注册到 CTest 的 real-candidate smoke 也已在精确 patched overlay 上通过，
 但其 odom、sensor pose 和单点点云仍是合成输入。
@@ -844,7 +849,7 @@ B-spline 有界解码、采样、过期和冻结时钟语义。
 authority/generation barrier、乱序、同序冲突、重放锁存与墙钟 TTL，以及 adapter bridge/tracker 握手、
 跨话题两种到达顺序和从 candidate `PlannerCommand` 经 router/controller 到 `/follow/test_cmd_vel` 的
 单发布者隔离。本轮 Jetson clean current-tree 验收中，20/20 个注册入口全部通过；
-`catkin_test_results` 的精确汇总为 56 tests、0 errors、0 failures、0 skipped，40 份结果 XML 均可解析。
+`catkin_test_results` 的精确汇总为 59 tests、0 errors、0 failures、0 skipped，40 份结果 XML 均可解析。
 `PlannerCommand/FollowCommand/PlannerStatus` 及 adapter authority 消息均已改变或新增，因此验收前已
 移走旧 `build/devel` 生成物、完成全量重编，并只 source 新工作区，未复用旧消息 MD5。
 
@@ -879,7 +884,7 @@ raw/frozen 心跳失活、shadow 命令撤销且速度全零。三个运动权�
 协议、后端和模型运行时，并完成一次本人/一位旁人的初步分数采样及 4 次隔离自动重关联。该样本量
 仍不足以标定多人同框、相似衣服、遮挡和光照下的误关联率。仓库仍使用 constant range 测试距离，
 且没有真实物理底盘适配器、机器人侧 watchdog 或物理停车距离验收。这些硬件阻塞项必须在受控场地
-逐项完成，不能用 56 个当前软件测试、合成 shadow smoke 或合成 candidate smoke 替代。
+逐项完成，不能用 59 个当前软件测试、合成 shadow smoke 或合成 candidate smoke 替代。
 
 ## 项目未来计划
 

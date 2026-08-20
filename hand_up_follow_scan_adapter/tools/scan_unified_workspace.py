@@ -183,6 +183,33 @@ def write_marker(workspace: Path, follow_revision: str) -> None:
         raise
 
 
+def check_owned_marker(workspace: Path) -> None:
+    """Allow ``build`` to refresh the follow revision, but nothing else."""
+    marker = workspace / MARKER_NAME
+    try:
+        lines = marker.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        base.fail(f"unified ownership marker is missing: {exc}")
+    values = {}
+    for line in lines:
+        if "=" not in line:
+            base.fail("unified ownership marker is malformed")
+        key, value = line.split("=", 1)
+        values[key] = value
+    required = {
+        "format": MARKER_FORMAT,
+        "scan_repository": base.EXPECTED_REPOSITORY,
+        "scan_commit": base.EXPECTED_COMMIT,
+        "scan_patch_sha256": candidate.EXPECTED_PATCH_SHA256,
+    }
+    if any(values.get(key) != value for key, value in required.items()):
+        base.fail("unified ownership marker has an unexpected source contract")
+    revision = values.get("follow_revision", "")
+    if len(revision) != 40 or any(
+            character not in "0123456789abcdef" for character in revision):
+        base.fail("unified ownership marker has an invalid follow revision")
+
+
 def validate_output_layout(workspace: Path, *, require_binary: bool) -> Path:
     for name in ("build", "devel"):
         path = workspace / name
@@ -295,7 +322,9 @@ def unified_environment(workspace: Path) -> Dict[str, str]:
 
 def build(workspace: Path) -> None:
     base.host_check(for_build=True, workspace_parent=workspace.parent)
-    validate_source(workspace)
+    check_owned_marker(workspace)
+    _, _, follow_revision = validate_source(
+        workspace, require_marker=False)
     binary = validate_output_layout(workspace, require_binary=False)
     packages = ";".join(ALL_BUILD_PACKAGES)
     whitelist = shlex.quote("-DCATKIN_WHITELIST_PACKAGES=" + packages)
@@ -332,6 +361,7 @@ def build(workspace: Path) -> None:
         if not candidate.binary_has_marker(binary, digest.encode("ascii")):
             base.fail(
                 f"unified planner lacks current message MD5: {message_type}")
+    write_marker(workspace, follow_revision)
     candidate.write_build_attestation(workspace, binary, message_md5)
     verify(workspace)
 
