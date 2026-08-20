@@ -42,6 +42,41 @@ Pose + ByteTrack + 手势目标会话，只有会话管理器授权后的视觉�
 
 ## 数据流
 
+系统只有一个长期运行架构，但启动时通过 `behavior_policy` 在 `visual_range` 与 `uwb_primary`
+之间二选一；它们不是串行阶段，也不会自动融合成第三种策略。两种策略共用相机、YOLO、
+ByteTrack、手势会话和 ReID 前端，区别在于 `behavior_manager` 采用哪一种目标选择规则。
+
+### 两种并列的跟随策略
+
+~~~mermaid
+flowchart TB
+  CONFIG{"启动配置<br/>behavior_policy"}
+  VISUAL["/follow/visual_target<br/>会话授权视觉目标"]
+  UWB["UwbState<br/>距离 + 方向"] --> UWBADAPTER["uwb_target_adapter"]
+  UWBADAPTER --> OWNER["/follow/owner_target"]
+  VISUAL -.->|"uwb_primary：持续候选"| TASK["task_manager"]
+  START["/follow/task/start"] -.->|"显式绑定当前新鲜目标"| TASK
+
+  VR["分支 A · visual_range（视觉主导）<br/>behavior_manager<br/>视觉目标 → 普通 FOLLOW"]
+  UP["分支 B · uwb_primary（UWB 主导）<br/>behavior_manager<br/>UWB owner → 普通 FOLLOW<br/>视觉任务 → APPROACH / HOLD / ACTION"]
+
+  CONFIG -->|"visual_range"| VR
+  CONFIG -->|"uwb_primary"| UP
+  VISUAL --> VR
+  OWNER --> UP
+  TASK -->|"TaskState + TaskTarget"| UP
+  VR --> SELECTED["/follow/selected_target"]
+  UP --> SELECTED
+  SELECTED --> SHARED["共享规划、router、controller<br/>与 armed / 急停 / watchdog 安全门"]
+~~~
+
+`visual_range` 把授权视觉目标作为持续 `FOLLOW` 目标。`uwb_primary` 的普通跟随目标始终来自
+`/follow/owner_target`；授权视觉目标不能自动抢占 UWB，只能在显式 start 后由 `task_manager`
+形成一次有界的接近/保持/动作任务。图中的两个策略框代表同一个 `behavior_manager_node.py` 的
+互斥配置，不是两个同时运行的节点。
+
+### 两种策略共用的视觉授权前端
+
 ~~~mermaid
 flowchart LR
   CAM["usb_cam<br/>/usb_cam/image_raw"] --> POSE["yolo_node<br/>YOLO Pose"]
@@ -55,27 +90,41 @@ flowchart LR
   BYTE -.->|"同源 stamp + frame_id"| REID["reid_backend_node<br/>OSNet / OpenCV-DNN CPU"]
   SESSION -.->|"TargetSession 上下文"| REID
   REID -.->|"/follow/reid_result<br/>仅身份提案"| SESSION
-  SESSION -->|"/follow/visual_target<br/>已授权目标"| BM["behavior_manager"]
-  SESSION -->|已授权目标| TASK["task_manager<br/>uwb_primary 显式任务"]
-  UWB["UwbState"] --> ADAPTER["uwb_target_adapter"]
-  ADAPTER -->|"/follow/owner_target"| BM
-  TASK -->|"TaskState + TaskTarget"| BM
-  BM -->|"/follow/selected_target"| DEC["follow_decision"]
-  BM -.->|"同一已选目标"| GOAL["tracking_goal_manager<br/>opt-in odom goal"]
-  ODOM["/odom + exact-time TF"] -.-> GOAL
-  GOAL -.->|"PlannerGoal"| SCANA["SCAN adapter<br/>shadow 或 3C candidate"]
-  SCANA -.->|"3B 原生 goal"| SCAN["clean SCAN runtime<br/>shadow only"]
-  SCAN -.->|"B-spline/raw<br/>无权威"| SDIAG["Path + diagnostics"]
-  SCANA -.->|"3C ScanGoal"| PATCH["patched planner<br/>planner only"]
-  PATCH -.->|"bound trajectory + status"| CAND["trajectory tracker<br/>PlannerCommand"]
-  CAND -.->|"goal_bound opt-in"| ROUTER
-  DEC -->|"/follow/planner/direct_p/command"| ROUTER["planner_router<br/>后端选择与命令校验"]
-  ROUTER -->|"/follow/command"| CTRL["follow_controller"]
-  CTRL -->|"/cmd_vel"| BASE["底盘接口"]
-  LOC -.->|"TF: base_link → visual_candidate"| TF["仅显示/诊断"]
-  SESSION -.->|"TF: base_link → visual_target"| TF
-  BM -.->|"TF: base_link → selected_target"| TF
+  SESSION -->|"授权后发布"| VISUAL["/follow/visual_target<br/>已授权目标"]
 ~~~
+
+<code>/follow/visual_candidate</code> 是内部候选，不能直接接到行为或控制节点。
+会话管理器同时检查 tracker ID、会话 ID、时间戳、frame、置信度、方差和位置跳变后，才重新发布
+<code>/follow/visual_target</code>。`target_localization`、会话管理器和行为管理器发布的
+`visual_candidate`、`visual_target`、`selected_target` TF 只用于显示与诊断。
+
+### 选中目标之后的共享规划与安全控制
+
+~~~mermaid
+flowchart TB
+  SELECTED["/follow/selected_target"] -->|"默认：两种策略均可用"| DEC["follow_decision<br/>direct_p"]
+  DEC -->|"PlannerCommand"| DIRECTSAFE["planner_router + follow_controller<br/>bootstrap / direct_p 配置"]
+  DIRECTSAFE --> OUTPUT["cmd_vel_topic<br/>仅硬件验收后连接"]
+  OUTPUT --> BASE["底盘接口"]
+
+  SELECTED -.->|"opt-in"| GOAL["tracking_goal_manager<br/>odom-frame PlannerGoal"]
+  ODOM["/odom + exact-time TF"] -.-> GOAL
+  GOAL -.-> GBRIDGE["3B scan_goal_bridge<br/>当前 wrapper：visual_range<br/>PlannerGoal → 原生 PoseStamped"]
+  GBRIDGE -.-> SCAN["clean SCAN runtime<br/>shadow only"]
+  SCAN -.->|"无 token / 无运动权威"| SDIAG["Path + diagnostics<br/>隔离 raw Twist；不进入 router"]
+
+  GOAL -.-> ABRIDGE["3C scan_authority_bridge<br/>当前 wrapper：visual_range<br/>CANCEL / APPLY ScanGoal"]
+  ABRIDGE -.-> PATCH["patched planner<br/>planner only"]
+  PATCH -.->|"bound trajectory + status"| CAND["trajectory tracker<br/>goal-bound PlannerCommand"]
+  CAND -.->|"goal_bound opt-in；default-off"| CANDSAFE["planner_router + follow_controller<br/>3C candidate 配置"]
+  CANDSAFE --> TESTOUT["/follow/test_cmd_vel<br/>固定隔离；不连接底盘"]
+~~~
+
+3B 是旁路观察链，只生成 Path、诊断和隔离 raw Twist，永远不进入 router。3C 是独立的
+token-bound 候选后端，但默认整体关闭，当前 wrapper 只允许到 `/follow/test_cmd_vel`，不能把它
+理解为已经接通真实底盘。现有两个 SCAN wrapper 都基于 `visual_range`；UWB 主模式目前仍使用共享的
+`direct_p` 主干，不能从图中推断 UWB 已接入 SCAN。图中两处 `planner_router + follow_controller`
+代表同一组节点在互斥 launch 配置下的两种接线，不是同时运行两套控制器。
 
 关键授权路径必须保持为：
 
@@ -88,12 +137,13 @@ raw /yolo/tracking
   → /follow/visual_candidate
   → target_session_manager
   → /follow/visual_target
-  → behavior_manager
+  → visual_range：behavior_manager
+    或 uwb_primary 显式任务：task_manager
+      → TaskState + TaskTarget
+      → behavior_manager
 ~~~
 
-<code>/follow/visual_candidate</code> 是内部候选，不能直接接到行为或控制节点。
-会话管理器同时检查 tracker ID、会话 ID、时间戳、frame、置信度、方差和位置跳变后，才重新发布
-<code>/follow/visual_target</code>。ROS 1 本身没有发布者身份认证，因此部署时还必须限制 ROS
+ROS 1 本身没有发布者身份认证，因此部署时还必须限制 ROS
 Master/网络访问，避免额外节点绕过会话管理器直接伪造权威话题。
 
 参考视觉 bringup 使用 `usb_cam`、`yolo_bringup` 和 `yolo_msgs/DetectionArray`。替换检测器时可以发布
@@ -422,7 +472,18 @@ embedding，不保存人物裁剪图或原始相机图像。只有显式启动 r
 ## Launch 结构
 
 ~~~text
-visual_range_follow.launch
+并列启动入口（一次只选一个）
+├── visual_range_follow.launch
+│   ├── config/visual_range.yaml
+│   ├── behavior_policy=visual_range
+│   └── 普通 FOLLOW 目标：会话授权 visual_target
+└── uwb_primary_follow.launch
+    ├── config/uwb_primary.yaml
+    ├── behavior_policy=uwb_primary
+    ├── 普通 FOLLOW 目标：UWB owner_target
+    └── 额外开启：uwb_target_adapter + task_manager + action_executor(dry_run)
+
+两种入口共用的节点主干
 ├── usb_cam_node
 ├── yolo_bringup/yolo.launch
 │   ├── yolo_node（YOLO Pose）
@@ -435,15 +496,19 @@ visual_range_follow.launch
     ├── target_tracker_node（target_lock_required=true）
     ├── target_localization_node（输出 visual_candidate）
     └── follow_core.launch
-        ├── task_manager_node（uwb_primary 按配置启用）
-        ├── action_executor_node（按配置启用）
-        ├── behavior_manager_node
+        ├── behavior_manager_node（按所选 policy 运行）
         ├── tracking_goal_manager_node（可选，PlannerGoal 隔离输出）
         ├── follow_decision_node（direct_p，输出内部 PlannerCommand）
         ├── planner_router_node（/follow/command 唯一发布者）
         ├── follow_controller_node
-        └── follow_status_node
+        ├── follow_status_node
+        ├── task_manager_node（仅 uwb_primary）
+        └── action_executor_node（仅 uwb_primary，默认 dry_run）
 ~~~
+
+实现上，`uwb_primary_follow.launch` include `visual_range_follow.launch` 来复用上述相机和共享节点，
+并覆盖配置、开启 UWB/task/action 开关；这只是 launch 复用关系，不表示 UWB 主模式从属于视觉主模式。
+运行时仍是上图所示的两个并列、互斥策略。
 
 生产相机入口默认 <code>use_tracking:=true use_target_lock:=true</code>。低层
 <code>follow.launch</code> 为兼容逻辑测试仍默认关闭 target lock，不能把该默认值当作真机部署建议。
